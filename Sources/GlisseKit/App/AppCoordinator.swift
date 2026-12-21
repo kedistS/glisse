@@ -19,7 +19,6 @@ public final class AppCoordinator: MenuActionHandling {
     // MARK: Services
 
     private let settingsStore: SettingsStore
-    private let permissions: PermissionManager
     private let loginItems = LoginItemManager()
 
     private let trackpadManager = TrackpadManager()
@@ -37,8 +36,7 @@ public final class AppCoordinator: MenuActionHandling {
     private let displayManager: DisplayManager
     private let brightnessController: BrightnessController
 
-    private let mediaKeys = MediaKeyController()
-    private let hud: HUDCoordinator
+    private let edgeEffects = EdgeEffectController()
     private let haptics: HapticFeedbackService
     private let cursor = CursorController()
     private let middleClick = MiddleClickSynthesizer()
@@ -56,13 +54,11 @@ public final class AppCoordinator: MenuActionHandling {
 
     public init(settingsStore: SettingsStore = SettingsStore()) {
         self.settingsStore = settingsStore
-        self.permissions = PermissionManager()
         self.displayManager = DisplayManager(builtInBackend: builtInBrightness,
                                             ddcBackend: ddcBrightness)
         self.brightnessController = BrightnessController(builtInBackend: builtInBrightness,
                                                          ddcBackend: ddcBrightness)
         self.haptics = HapticFeedbackService(strength: settingsStore.snapshot.hapticStrength)
-        self.hud = HUDCoordinator(mediaKeys: mediaKeys)
         self.gestureCoordinator = GestureCoordinator(
             settings: settingsStore,
             engine: engine,
@@ -72,11 +68,15 @@ public final class AppCoordinator: MenuActionHandling {
             displayManager: displayManager,
             typingSuppression: typingSuppression,
             modifierMonitor: modifierMonitor,
-            hud: hud,
-            mediaKeys: mediaKeys,
             haptics: haptics,
             cursor: cursor,
-            middleClick: middleClick)
+            middleClick: middleClick,
+            onAdjustment: { [weak edgeEffects, settingsStore] edge, assignment, level, display in
+                let current = settingsStore.snapshot
+                guard current.isEnabled else { return }
+                edgeEffects?.show(edge: edge, assignment: assignment, level: level,
+                                  display: display, effects: current.effects)
+            })
     }
 
     // MARK: - Startup
@@ -104,20 +104,14 @@ public final class AppCoordinator: MenuActionHandling {
         // 2. Settings propagation.
         gestureCoordinator.applySettings(settings)
 
-        // 3. Permissions: check, never nag on first launch.
-        permissions.onAccessibilityChanged = { [weak self] state in
-            self?.accessibilityChanged(to: state)
-        }
-        permissions.refresh()
-
-        // 4. Lifecycle observers before any hardware is touched, so a wake during
+        // 3. Lifecycle observers before any hardware is touched, so a wake during
         //    startup is not missed.
         lifecycle.onEvent = { [weak self] event in
             self?.handleLifecycle(event)
         }
         lifecycle.start()
 
-        // 5. Audio.
+        // 4. Audio.
         audioObserver.onOutputDeviceChanged = { [weak self] in
             guard let self else { return }
             self.volumeController.invalidateDeviceCache()
@@ -125,7 +119,7 @@ public final class AppCoordinator: MenuActionHandling {
         }
         audioObserver.start()
 
-        // 6. Displays. The first refresh probes DDC, so keep it off the main
+        // 5. Displays. The first refresh probes DDC, so keep it off the main
         //    thread; the menu just shows nothing controllable for a moment.
         displayManager.externalDDCEnabled = settings.externalDDCEnabled
         displayManager.onDisplaysChanged = { [weak self] in
@@ -135,7 +129,7 @@ public final class AppCoordinator: MenuActionHandling {
             displayManager.start()
         }
 
-        // 7. Trackpad.
+        // 6. Trackpad.
         trackpadManager.frameHandler = { [gestureCoordinator] frame in
             gestureCoordinator.handle(frame: frame)
         }
@@ -162,14 +156,14 @@ public final class AppCoordinator: MenuActionHandling {
             trackpadManager.start()
         }
 
-        // 7b. Haptics: MTActuator is addressed by multitouch device id, so it can
+        // 6b. Haptics: MTActuator is addressed by multitouch device id, so it can
         //     only be opened once devices are enumerated.
         prepareHaptics()
 
-        // 8. Keyboard: only when it can do something useful.
+        // 7. Keyboard: only when it can do something useful.
         startKeyboardMonitorIfNeeded()
 
-        // 9. Login item: reconcile the stored preference with reality.
+        // 8. Login item: reconcile the stored preference with reality.
         reconcileLaunchAtLogin(desired: settings.launchAtLogin)
 
         modifierMonitor.onToggleStateChanged = { [weak self] _ in
@@ -177,7 +171,6 @@ public final class AppCoordinator: MenuActionHandling {
         }
         modifierMonitor.setMode(settings.modifierMode)
 
-        watchPermissionIfFeaturesAreWaiting()
         statusItem?.refresh()
         Log.app.info("\(Branding.displayName, privacy: .public) ready")
     }
@@ -198,6 +191,7 @@ public final class AppCoordinator: MenuActionHandling {
         keyboardMonitor.stop()
         audioObserver.stop()
 
+        edgeEffects.hide()
         gestureCoordinator.cancelActiveGesture(reason: "app quitting")
         // Cursor release is idempotent and must not depend on the async above.
         cursor.forceRelease(reason: "app quitting")
@@ -206,7 +200,6 @@ public final class AppCoordinator: MenuActionHandling {
         ddcBrightness.invalidate()
         haptics.invalidateBackend()
 
-        permissions.stopWatching()
         statusItem?.remove()
         statusItem = nil
     }
@@ -220,6 +213,7 @@ public final class AppCoordinator: MenuActionHandling {
 
     private func settingsDidChange() {
         let settings = settingsStore.snapshot
+        if !settings.isEnabled || settings.effects.style == .off { edgeEffects.hide() }
         gestureCoordinator.applySettings(settings)
         trackpadManager.setPreference(settings.touchSource)
 
@@ -232,36 +226,15 @@ public final class AppCoordinator: MenuActionHandling {
 
         startKeyboardMonitorIfNeeded()
         displayManager.externalDDCEnabled = settings.externalDDCEnabled
-        watchPermissionIfFeaturesAreWaiting()
         statusItem?.refresh()
         settingsWindowController?.reload()
     }
 
-    /// Keeps an eye on Accessibility for as long as an enabled feature is blocked
-    /// on it, so granting later just works instead of needing a relaunch.
-    private func watchPermissionIfFeaturesAreWaiting() {
-        guard !permissions.accessibility.isGranted else {
-            permissions.stopWatching()
-            return
-        }
-        let settings = settingsStore.snapshot
-        let waiting = settings.hudEnabled
-            || settings.smartTypingDetection
-            || settings.threeFingerMiddleClick
-            || modifierMonitor.requiresKeyboardTap
-        permissions.wantsIndefiniteWatch = waiting
-        if waiting {
-            permissions.watchIndefinitely()
-        }
-    }
-
-    /// The keyboard tap is only installed when a feature needs it, so a user who
-    /// wants nothing but edge sliding is never asked for Accessibility.
     private func startKeyboardMonitorIfNeeded() {
         let settings = settingsStore.snapshot
         let needsTap = settings.smartTypingDetection || modifierMonitor.requiresKeyboardTap
 
-        guard needsTap, permissions.accessibility.isGranted else {
+        guard settings.isEnabled, needsTap, OptionalInputAccess.current.keyboard else {
             if keyboardMonitor.isRunning { keyboardMonitor.stop() }
             return
         }
@@ -275,8 +248,8 @@ public final class AppCoordinator: MenuActionHandling {
         }
         keyboardMonitor.onTapInvalidated = { [weak self] in
             Task { @MainActor in
-                self?.permissions.refresh()
                 self?.statusItem?.refresh()
+                self?.settingsWindowController?.reload()
             }
         }
 
@@ -294,28 +267,6 @@ public final class AppCoordinator: MenuActionHandling {
             return
         }
         haptics.prepare(deviceID: deviceID)
-    }
-
-    private func accessibilityChanged(to state: PermissionManager.AccessibilityState) {
-        middleClick.refreshAvailability()
-        if state.isGranted {
-            Log.permissions.info("accessibility granted; enabling dependent features")
-            permissions.stopWatching()
-            startKeyboardMonitorIfNeeded()
-        } else {
-            keyboardMonitor.stop()
-            watchPermissionIfFeaturesAreWaiting()
-            // A revoked permission can kill the AppKit touch source; make sure
-            // no gesture is left half-finished.
-            gestureCoordinator.cancelActiveGesture(reason: "accessibility revoked")
-            if trackpadManager.activeSourceKind == .appKit {
-                trackpadProblem = "Accessibility permission was revoked."
-                trackpadManager.stop()
-            }
-        }
-        statusItem?.refresh()
-        settingsWindowController?.reload()
-        diagnosticsWindowController?.reload()
     }
 
     /// Brings the actual login-item registration in line with the stored
@@ -346,6 +297,7 @@ public final class AppCoordinator: MenuActionHandling {
         switch event {
         case .willSleep, .screensDidSleep, .screenLocked, .sessionResignedActive:
             // Never leave the cursor detached across a sleep or a lock.
+            edgeEffects.hide()
             gestureCoordinator.cancelActiveGesture(reason: "system going inactive")
             cursor.forceRelease(reason: "system going inactive")
             haptics.invalidateBackend()
@@ -354,6 +306,7 @@ public final class AppCoordinator: MenuActionHandling {
             recoverAfterWake()
 
         case .displayConfigurationChanged:
+            edgeEffects.hide()
             displayManager.invalidateTransports()
             brightnessController.invalidateCaches()
             displayManager.scheduleRefresh()
@@ -363,7 +316,8 @@ public final class AppCoordinator: MenuActionHandling {
             gestureCoordinator.cancelActiveGesture(reason: "app resigned active")
 
         case .appDidBecomeActive:
-            permissions.refresh()
+            startKeyboardMonitorIfNeeded()
+            settingsWindowController?.reload()
         }
     }
 
@@ -378,9 +332,8 @@ public final class AppCoordinator: MenuActionHandling {
         // 2. Audio: the default device may have changed while asleep.
         volumeController.invalidateDeviceCache()
 
-        // 2b. The haptic actuator and the OSD helper connection both go stale.
+        // 2b. Reopen the haptic actuator after wake.
         haptics.invalidateBackend()
-        hud.invalidateConnections()
 
         // 3. Displays: DDC endpoints are stale even when they look valid.
         displayManager.invalidateTransports()
@@ -404,17 +357,11 @@ public final class AppCoordinator: MenuActionHandling {
         } else {
             startKeyboardMonitorIfNeeded()
         }
-
-        permissions.refresh()
     }
 
     // MARK: - Menu state
 
     private func currentMenuState() -> MenuState {
-        // One AXIsProcessTrusted() call. Cheap, and it means opening the menu
-        // always shows the truth rather than a cached answer from launch.
-        permissions.refresh()
-
         let settings = settingsStore.snapshot
         let devices = trackpadManager.devices
 
@@ -426,12 +373,6 @@ public final class AppCoordinator: MenuActionHandling {
            settings.assignment(for: .left) == .volume || settings.assignment(for: .right) == .volume {
             problem = "\(volumeController.currentDeviceName) has no volume control"
         }
-        // The macOS HUD can only be triggered by delegating the change to the
-        // system, which needs Accessibility. Say so rather than silently showing
-        // nothing.
-        if problem == nil, settings.hudEnabled, hud.needsAccessibilityForHUD {
-            problem = "Grant Accessibility to show the macOS volume/brightness display"
-        }
         if problem == nil, case .requiresApproval = loginItems.state {
             problem = "Approve \(Branding.displayName) in Login Items"
         }
@@ -442,12 +383,11 @@ public final class AppCoordinator: MenuActionHandling {
             isToggledOff: modifierMonitor.isToggledOff,
             touchSourceName: trackpadManager.activeSourceName,
             trackpadCount: devices.count,
-            accessibilityGranted: permissions.accessibility.isGranted,
+            inputAccess: .current,
             launchAtLoginState: loginItems.state,
             audioDeviceName: volumeController.currentDeviceName,
             volumeControlAvailable: volumeController.isVolumeControlAvailable,
             controllableDisplays: displayManager.controllableDisplays,
-            hudProviderName: hud.mechanism(canUseMediaKeys: true).displayName,
             problem: problem)
     }
 
@@ -473,7 +413,6 @@ public final class AppCoordinator: MenuActionHandling {
     public func toggleFineControl() { mutate { $0.fineControl.toggle() } }
     public func toggleSwapSides() { mutate { $0.swapSides.toggle() } }
     public func toggleBottomQuarter() { mutate { $0.bottomQuarterOnly.toggle() } }
-    public func toggleFreezeCursor() { mutate { $0.freezeCursor.toggle() } }
     public func toggleHaptics() { mutate { $0.hapticsEnabled.toggle() } }
 
     public func setHapticStrength(_ strength: HapticStrength) {
@@ -486,33 +425,23 @@ public final class AppCoordinator: MenuActionHandling {
         // go and make a gesture.
         haptics.demoTick()
     }
-    public func toggleNativeHUD() { mutate { $0.hudEnabled.toggle() } }
+    public func setEdgeEffect(_ style: EdgeEffectStyle) {
+        mutate { $0.effects.style = style }
+    }
 
     public func toggleThreeFingerMiddleClick() {
-        let willEnable = !settingsStore.snapshot.threeFingerMiddleClick
-        if willEnable, !permissions.accessibility.isGranted {
-            promptForAccessibility(reason: "Three-finger middle click needs to post mouse events.")
-            return
-        }
+        guard OptionalInputAccess.current.clicks else { return }
         mutate { $0.threeFingerMiddleClick.toggle() }
     }
 
     public func toggleSmartTyping() {
-        let willEnable = !settingsStore.snapshot.smartTypingDetection
-        if willEnable, !permissions.accessibility.isGranted {
-            promptForAccessibility(reason: "Pausing while you type needs to observe keyboard activity.")
-            return
-        }
+        guard OptionalInputAccess.current.keyboard else { return }
         mutate { $0.smartTypingDetection.toggle() }
     }
 
     public func setModifierMode(_ mode: ModifierMode) {
-        if case .toggle = mode, !permissions.accessibility.isGranted {
-            promptForAccessibility(reason: "Toggle mode needs to observe modifier keys.")
-            return
-        }
+        if case .toggle = mode, !OptionalInputAccess.current.keyboard { return }
         mutate { $0.modifierMode = mode }
-        modifierMonitor.setMode(mode)
     }
 
     public func setBrightnessTarget(_ target: BrightnessTarget) {
@@ -536,55 +465,11 @@ public final class AppCoordinator: MenuActionHandling {
         }
     }
 
-    public func openPermissions() {
-        permissions.refresh()
-        let granted = permissions.accessibility.isGranted
-
-        let alert = NSAlert()
-        alert.messageText = "Accessibility: \(permissions.accessibility.displayName)"
-        alert.informativeText = PermissionManager.accessibilityRationale
-        alert.alertStyle = granted ? .informational : .warning
-
-        if granted {
-            alert.addButton(withTitle: "Done")
-            alert.addButton(withTitle: "Open System Settings")
-        } else {
-            alert.addButton(withTitle: "Open System Settings")
-            alert.addButton(withTitle: "Later")
-        }
-
-        NSApp.activate(ignoringOtherApps: true)
-        let response = alert.runModal()
-
-        let openSettings = granted
-            ? (response == .alertSecondButtonReturn)
-            : (response == .alertFirstButtonReturn)
-        if openSettings {
-            permissions.requestAccessibility()
-            permissions.openSystemSettings()
-        }
-    }
-
-    private func promptForAccessibility(reason: String) {
-        let alert = NSAlert()
-        alert.messageText = "Accessibility permission required"
-        alert.informativeText = reason + "\n\n" + PermissionManager.accessibilityRationale
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: "Open System Settings")
-        alert.addButton(withTitle: "Cancel")
-
-        NSApp.activate(ignoringOtherApps: true)
-        if alert.runModal() == .alertFirstButtonReturn {
-            permissions.requestAccessibility()
-            permissions.openSystemSettings()
-        }
-    }
-
     public func openSettings() {
         if settingsWindowController == nil {
             settingsWindowController = SettingsWindowController(
                 settingsStore: settingsStore,
-                permissions: permissions,
+                edgeEffects: edgeEffects,
                 loginItems: loginItems,
                 displayManager: displayManager,
                 volumeController: volumeController,
@@ -631,9 +516,9 @@ public final class AppCoordinator: MenuActionHandling {
         text += "System\n"
         text += "  macOS            : \(ProcessInfo.processInfo.operatingSystemVersionString)\n"
         text += "  bundle           : \(Bundle.main.bundleURL.lastPathComponent)\n"
-        text += "  architecture     : \(Self.architecture)\n\n"
-
-        text += permissions.diagnosticsDescription() + "\n"
+        text += "  architecture     : \(Self.architecture)\n"
+        text += "  edge lighting    : \(settingsStore.snapshot.effects.style.title)\n"
+        text += "  pointer held     : \(cursor.isFrozen)\n"
         text += "  keyboard tap     : \(keyboardMonitor.isRunning ? "running" : "NOT running")\n\n"
         text += loginItems.diagnosticsDescription() + "\n\n"
         text += trackpadManager.diagnosticsDescription() + "\n"
@@ -643,7 +528,6 @@ public final class AppCoordinator: MenuActionHandling {
         text += builtInBrightness.diagnosticsDescription() + "\n"
         text += ddcBrightness.diagnosticsDescription() + "\n"
         text += displayManager.diagnosticsDescription() + "\n"
-        text += hud.diagnosticsDescription()
         return text
     }
 
@@ -667,11 +551,10 @@ extension MenuState {
         isToggledOff: false,
         touchSourceName: "starting",
         trackpadCount: 0,
-        accessibilityGranted: false,
+        inputAccess: .init(),
         launchAtLoginState: .disabled,
         audioDeviceName: "-",
         volumeControlAvailable: false,
         controllableDisplays: [],
-        hudProviderName: "-",
         problem: nil)
 }

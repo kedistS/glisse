@@ -58,7 +58,7 @@ public final class AppKitTouchSource: TouchSource {
 
     public func start() throws {
         guard !isRunning else { return }
-        guard AXIsProcessTrusted() else {
+        guard OptionalInputAccess.current.keyboard else {
             throw TrackpadError.accessibilityRequired
         }
 

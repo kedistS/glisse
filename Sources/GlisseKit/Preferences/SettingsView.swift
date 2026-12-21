@@ -17,14 +17,14 @@ import SwiftUI
 final class SettingsViewModel: ObservableObject {
 
     @Published var settings: AppSettings
-    @Published private(set) var accessibilityGranted: Bool
+    @Published private(set) var inputAccess = OptionalInputAccess.current
     @Published private(set) var loginState: LoginItemManager.State
     @Published private(set) var displays: [DisplayTarget]
     @Published private(set) var audioDeviceName: String
     @Published private(set) var volumeAvailable: Bool
 
+    let edgeEffects: EdgeEffectController
     private let store: SettingsStore
-    private let permissions: PermissionManager
     private let loginItems: LoginItemManager
     private let displayManager: DisplayManager
     private let volumeController: CoreAudioVolumeController
@@ -33,19 +33,18 @@ final class SettingsViewModel: ObservableObject {
     private var isApplyingExternalUpdate = false
 
     init(store: SettingsStore,
-         permissions: PermissionManager,
+         edgeEffects: EdgeEffectController,
          loginItems: LoginItemManager,
          displayManager: DisplayManager,
          volumeController: CoreAudioVolumeController,
          onChange: @escaping () -> Void) {
+        self.edgeEffects = edgeEffects
         self.store = store
-        self.permissions = permissions
         self.loginItems = loginItems
         self.displayManager = displayManager
         self.volumeController = volumeController
         self.onChange = onChange
         self.settings = store.snapshot
-        self.accessibilityGranted = permissions.accessibility.isGranted
         self.loginState = loginItems.state
         self.displays = displayManager.allDisplays
         self.audioDeviceName = volumeController.currentDeviceName
@@ -55,7 +54,7 @@ final class SettingsViewModel: ObservableObject {
     func reload() {
         isApplyingExternalUpdate = true
         settings = store.snapshot
-        accessibilityGranted = permissions.accessibility.isGranted
+        inputAccess = .current
         loginState = loginItems.state
         displays = displayManager.allDisplays
         audioDeviceName = volumeController.currentDeviceName
@@ -75,11 +74,6 @@ final class SettingsViewModel: ObservableObject {
         store.resetToDefaults()
         reload()
         onChange()
-    }
-
-    func requestAccessibility() {
-        permissions.requestAccessibility()
-        permissions.openSystemSettings()
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {
@@ -113,12 +107,17 @@ struct SettingsView: View {
                 .tabItem { Label("Gestures", systemImage: "hand.draw") }
             feedbackTab
                 .tabItem { Label("Feedback", systemImage: "waveform") }
+            EffectsSettingsView(effects: binding(\.effects)) { assignment in
+                model.edgeEffects.preview(assignment, settings: model.settings)
+            }
+            .tabItem { Label("Effects", systemImage: "sparkles") }
             displaysTab
                 .tabItem { Label("Displays", systemImage: "display") }
             advancedTab
                 .tabItem { Label("Advanced", systemImage: "slider.horizontal.3") }
         }
-        .frame(width: 470, height: 430)
+        .padding(.top, 8)
+        .frame(width: 536, height: 446)
     }
 
     // MARK: General
@@ -136,26 +135,17 @@ struct SettingsView: View {
                 }
             }
 
-            Section("Permissions") {
-                LabeledContent("Accessibility") {
-                    HStack(spacing: 6) {
-                        Image(systemName: model.accessibilityGranted
-                              ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                            .foregroundStyle(model.accessibilityGranted ? Color.green : Color.orange)
-                        Text(model.accessibilityGranted ? "Granted" : "Not granted")
+            Section {
+                ForEach(TrackpadEdge.allCases, id: \.self) { edge in
+                    LabeledContent(edge == .left ? "Left edge" : "Right edge") {
+                        Text(model.settings.assignment(for: edge).displayName)
                             .foregroundStyle(.secondary)
                     }
                 }
-                if !model.accessibilityGranted {
-                    Text("""
-                        Edge sliding works without it. Accessibility additionally \
-                        enables pausing while you type, toggle-mode modifiers and the \
-                        three-finger middle click.
-                        """)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                    Button("Open System Settings…") { model.requestAccessibility() }
-                }
+            } header: {
+                Text("Edge controls")
+            } footer: {
+                Text("Slide along an edge to adjust its level. The pointer stays in place. The light moves from 0% at the bottom to 100% at the top.")
             }
         }
         .formStyle(.grouped)
@@ -178,11 +168,12 @@ struct SettingsView: View {
             Section("Behaviour") {
                 Toggle("Fine control", isOn: binding(\.fineControl))
                 Toggle("Only start in the bottom quarter", isOn: binding(\.bottomQuarterOnly))
-                Toggle("Freeze the pointer while adjusting", isOn: binding(\.freezeCursor))
-                Toggle("Pause while typing", isOn: binding(\.smartTypingDetection))
-                    .disabled(!model.accessibilityGranted)
-                Toggle("Three-finger tap = middle click", isOn: binding(\.threeFingerMiddleClick))
-                    .disabled(!model.accessibilityGranted)
+                if model.inputAccess.keyboard {
+                    Toggle("Pause while typing", isOn: binding(\.smartTypingDetection))
+                }
+                if model.inputAccess.clicks {
+                    Toggle("Three-finger tap = middle click", isOn: binding(\.threeFingerMiddleClick))
+                }
             }
 
             Section("Activation") {
@@ -191,8 +182,10 @@ struct SettingsView: View {
                     ForEach(ModifierKeyChoice.allCases, id: \.self) { key in
                         Text("Hold \(key.displayName)").tag(ModifierSelection.hold(key))
                     }
-                    ForEach(ModifierKeyChoice.allCases, id: \.self) { key in
-                        Text("Toggle with \(key.displayName)").tag(ModifierSelection.toggle(key))
+                    if model.inputAccess.keyboard {
+                        ForEach(ModifierKeyChoice.allCases, id: \.self) { key in
+                            Text("Toggle with \(key.displayName)").tag(ModifierSelection.toggle(key))
+                        }
                     }
                 }
             }
@@ -210,7 +203,6 @@ struct SettingsView: View {
     private var feedbackTab: some View {
         Form {
             Section {
-                Toggle("Show the macOS on-screen display", isOn: binding(\.hudEnabled))
                 Picker("Menu bar icon", selection: binding(\.menuBarIcon)) {
                     ForEach(MenuBarIconStyle.allCases, id: \.self) {
                         Text($0.displayName).tag($0)
@@ -225,16 +217,6 @@ struct SettingsView: View {
                 .disabled(!model.settings.hapticsEnabled)
             } footer: {
                 Text("""
-                    \(Branding.displayName) never draws its own overlay — the display shown is the one \
-                    macOS owns, so it always matches your macOS version.
-
-                    On macOS 26 and later the only way to make the system draw it is to \
-                    let the system perform the change, so adjustments are delegated to \
-                    the machine's own volume and brightness keys. That needs \
-                    Accessibility permission, and moves in 1/64 steps. Without \
-                    permission the value still changes, precisely, but no display \
-                    appears.
-
                     macOS has no haptic intensity control, so Strength picks one of the \
                     trackpad's actuation patterns. Firmer taps are spaced further apart \
                     so they stay distinct instead of blurring into a buzz.
@@ -330,14 +312,16 @@ struct SettingsView: View {
                        format: { String(format: "%.3f", $0) })
             }
 
-            Section("Timing") {
-                slider("Typing pause", binding(\.typingSuppression), range: 0...2, step: 0.05,
-                       format: { String(format: "%.0f ms", $0 * 1000) })
+            if model.inputAccess.keyboard {
+                Section("Timing") {
+                    slider("Typing pause", binding(\.typingSuppression), range: 0...2, step: 0.05,
+                           format: { String(format: "%.0f ms", $0 * 1000) })
+                }
             }
 
             Section("Troubleshooting") {
                 Picker("Touch source", selection: binding(\.touchSource)) {
-                    ForEach(TouchSourcePreference.allCases, id: \.self) {
+                    ForEach(TouchSourcePreference.allCases.filter { $0 != .appKitTouches || model.inputAccess.keyboard }, id: \.self) {
                         Text($0.displayName).tag($0)
                     }
                 }
@@ -396,7 +380,7 @@ struct SettingsView: View {
                 switch model.settings.modifierMode {
                 case .none: return .none
                 case .hold(let key): return .hold(key)
-                case .toggle(let key): return .toggle(key)
+                case .toggle(let key): return model.inputAccess.keyboard ? .toggle(key) : .none
                 }
             },
             set: { selection in
@@ -447,13 +431,13 @@ final class SettingsWindowController {
     private let model: SettingsViewModel
 
     init(settingsStore: SettingsStore,
-         permissions: PermissionManager,
+         edgeEffects: EdgeEffectController,
          loginItems: LoginItemManager,
          displayManager: DisplayManager,
          volumeController: CoreAudioVolumeController,
          onChange: @escaping () -> Void) {
         self.model = SettingsViewModel(store: settingsStore,
-                                       permissions: permissions,
+                                       edgeEffects: edgeEffects,
                                        loginItems: loginItems,
                                        displayManager: displayManager,
                                        volumeController: volumeController,

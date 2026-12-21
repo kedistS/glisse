@@ -20,13 +20,12 @@ public struct MenuState: Equatable {
 
     public var touchSourceName: String
     public var trackpadCount: Int
-    public var accessibilityGranted: Bool
+    public var inputAccess: OptionalInputAccess
     public var launchAtLoginState: LoginItemManager.State
 
     public var audioDeviceName: String
     public var volumeControlAvailable: Bool
     public var controllableDisplays: [DisplayTarget]
-    public var hudProviderName: String
 
     /// Non-nil when something is wrong that the user can act on.
     public var problem: String?
@@ -36,24 +35,22 @@ public struct MenuState: Equatable {
                 isToggledOff: Bool,
                 touchSourceName: String,
                 trackpadCount: Int,
-                accessibilityGranted: Bool,
+                inputAccess: OptionalInputAccess,
                 launchAtLoginState: LoginItemManager.State,
                 audioDeviceName: String,
                 volumeControlAvailable: Bool,
                 controllableDisplays: [DisplayTarget],
-                hudProviderName: String,
                 problem: String?) {
         self.settings = settings
         self.isActive = isActive
         self.isToggledOff = isToggledOff
         self.touchSourceName = touchSourceName
         self.trackpadCount = trackpadCount
-        self.accessibilityGranted = accessibilityGranted
+        self.inputAccess = inputAccess
         self.launchAtLoginState = launchAtLoginState
         self.audioDeviceName = audioDeviceName
         self.volumeControlAvailable = volumeControlAvailable
         self.controllableDisplays = controllableDisplays
-        self.hudProviderName = hudProviderName
         self.problem = problem
     }
 

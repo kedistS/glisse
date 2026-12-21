@@ -20,8 +20,9 @@ open "dist/Glissé Local.app"
 ```
 
 Quit any earlier edition first. Look for the slider icon in the menu bar.
-Choose **Permissions…** to enable Accessibility for the optional features
-listed [below](#permissions). Launch at Login is off by default.
+The app holds the pointer while you slide. The edge light reaches the bottom at
+0% and the top at 100%. Open **Settings → Effects** for colors and previews.
+Launch at Login is off by default.
 
 | Component | Local edition |
 | --- | --- |
@@ -61,13 +62,13 @@ versions' settings or permissions.
 | Left edge → brightness | on | Real backlight, not a gamma trick or an overlay |
 | Right edge → volume | on | Follows the current output device |
 | Relative control | always | Deltas are added to the current value; finger position is never mapped to absolute value |
-| On-screen display | on | Always the **real macOS HUD**, never an imitation. On macOS 26+ that means delegating the change to the system's own media keys (needs Accessibility). |
+| Edge effects | Glow | Choose Glow, Ripple, Sparks or Off, with independent brightness and volume colors. |
 | Haptic feedback | on, Medium | Ticks on value progress, not per input frame. Off / Light / Medium / Strong. Driven through `MTActuator`, because the public API is silent for a background app. |
-| Pause while typing | on | 700 ms after each keystroke, new gestures are refused |
+| Pause while typing | off | Available when keyboard monitoring is already authorized |
 | Fine control | off | Same gesture, much smaller change |
 | Swap sides | off | Left ↔ right |
 | Bottom quarter only | off | Gestures may only *start* in the lower quarter of the edge |
-| Freeze pointer | off | Pointer stays where it was while you slide |
+| Hold pointer | automatic | Begins on an eligible edge touch and ends on lift or rejection |
 | Three-finger tap = middle click | off | Deliberate tap only; three-finger swipes are left to macOS |
 | Modifier requirement | none | Hold or toggle Control / Option / Command / Shift / Fn |
 | Launch at login | off | Enable from the menu using `SMAppService` |
@@ -110,9 +111,7 @@ make release    # optimised    -> dist/Glissé Local.app
 ```
 
 `make` compiles the SwiftPM package and assembles a real `.app` bundle
-(`LSUIElement`, `Info.plist`, icon, ad-hoc code signature). The bundle is
-required — running the bare executable works, but macOS will not grant it a
-stable Accessibility identity and `SMAppService` will refuse to register it.
+(`LSUIElement`, `Info.plist`, icon, ad-hoc code signature). Launch at Login requires the bundle.
 
 Other targets:
 
@@ -150,8 +149,7 @@ project file would be one more thing to keep in sync.
 ### Signing
 
 By default, the Makefile signs the app locally without looking up certificates
-in the keychain. A new build can require a new Accessibility grant. If you
-already have a stable identity you can choose it explicitly with
+in the keychain. If you already have a stable identity you can choose it explicitly with
 `make release CODESIGN_IDENTITY="Your signing identity"`.
 
 ---
@@ -159,7 +157,7 @@ already have a stable identity you can choose it explicitly with
 ## Installing
 
 Build with `make release`. Move `dist/Glissé Local.app` to Applications and
-open it from there before granting permissions or enabling Launch at Login.
+open it there before enabling Launch at Login.
 
 To uninstall, turn off Launch at Login, quit the app and remove the bundle.
 Revoke any Accessibility grant in System Settings. To discard the settings
@@ -169,35 +167,17 @@ as well, use `defaults delete local.glisse.Trackpad`.
 
 ## Permissions
 
-**The core feature needs no permission at all.** Edge sliding, volume and
-brightness all work on first launch, before you have granted anything. This is
-because touch data comes from `MultitouchSupport`, which reads the device
-directly, rather than from the window server.
+Glissé Local adjusts the hardware directly. Edge sliding, haptics, pointer
+hold and the colored lights work without Accessibility. The app does not
+request input access, open privacy settings or poll for changes.
 
-Accessibility is requested to enable the on-screen display and three optional
-extras. Find it at:
+The menu only offers typing detection, modifier toggles and three-finger
+middle click when the necessary access is already available. These features
+default to off. Holding a modifier still works without a keyboard listener.
 
-- macOS 27: **System Settings ▸ Device Control and Data Access ▸ Accessibility**
-- macOS 13–26: **System Settings ▸ Privacy & Security ▸ Accessibility**
-
-Apple renamed that pane in macOS 27, which is a common reason people cannot find
-it. What needs the permission:
-
-| Needs Accessibility | Why |
-| --- | --- |
-| The macOS on-screen display | On macOS 26+ the only way to make the system draw it is to post media key events |
-| Pause while typing | A listen-only `CGEventTap` on `keyDown` |
-| Toggle-mode modifier | A listen-only tap on `flagsChanged`, needed because the key is pressed while Glissé is in the background |
-| Three-finger middle click | Posting a synthetic `CGEvent` requires it |
-| AppKit fallback touch source | Only used if `MultitouchSupport` ever stops working |
-
-Both taps are created with `.listenOnly`, so they physically cannot swallow or
-alter a keystroke.
-
-Open **Permissions…** from the menu to request access. Only grant it if you
-trust the code. The keyboard listener uses timing and modifier state. It
-does not extract typed characters. The diagnostic report includes key counts,
-device and touch information. Its Copy button and selected-text copy use
+When enabled, the keyboard listener uses timing and modifier state. It does
+not extract typed characters. Diagnostics can include key counts and device
+and touch information. Its Copy button and selected-text copy use
 the [current-device clipboard option](https://developer.apple.com/documentation/appkit/nspasteboard/contentsoptions/currenthostonly).
 
 ---
@@ -208,11 +188,10 @@ These exist because a background utility is otherwise hard to verify.
 
 ```bash
 cd "dist/Glissé Local.app/Contents/MacOS"
-./GlisseLocal --probe        # which frameworks resolved, devices, displays, audio, HUD
-./GlisseLocal --selftest     # actually changes volume/brightness/HUD, then restores
+./GlisseLocal --probe        # local devices, displays and audio
+./GlisseLocal --selftest     # changes real volume/brightness, then restores them
 ./GlisseLocal --diagnose     # live normalised touch coordinates
 ./GlisseLocal --haptictest   # fire every actuation pattern in turn, labelled
-./GlisseLocal --hudtest      # probe both OSD routes, then drive the real HUD via media keys
 ./GlisseLocal --login-item status  # also accepts enable or disable
 ```
 
@@ -224,61 +203,29 @@ check.
 
 ---
 
+### Edge effects
 
+Use **Edge Effects** in the menu bar to choose **Glow**, **Ripple**, **Sparks**
+or **Off**. Open **Settings → Effects** for separate brightness and volume
+colors, intensity and an on-screen preview. The preview moves a light along
+the edge without changing the hardware or sending keys. **Reset Effects**
+restores amber for brightness and cyan for volume with Glow at 75%.
 
-### The on-screen display
+The light follows the level along the full height of the screen. Its center
+sits at the bottom for 0%, halfway up for 50% and at the top for 100%.
+The effect ignores clicks and fades after adjustments. Reduce Motion uses
+a simple glow at the current level.
 
-Glissé draws no HUD of its own — no overlay window, no progress bar, no
-imitation of Apple's design. The display you see is the one macOS owns, so it
-always matches your macOS version.
-
-There are exactly two ways to get it, and the OS decides which applies:
-
-| Mechanism | macOS | How | Resolution |
-| --- | --- | --- | --- |
-| System OSD, direct | 13–15 | Write the exact value, then ask the private OSD to display it | continuous |
-| System HUD, media keys | 26+ | Synthesise the machine's own volume/brightness key events, so macOS performs the change *and* draws its HUD | 1/64 steps |
-| No HUD | any | Value still written precisely, nothing displayed | continuous |
-
-Why the second one exists: on macOS 26+ there is no way to ask the system to show
-its OSD. Both private routes are dead — `-[OSDManager showImage:…]` accepts every
-call and draws nothing, and `com.apple.OSDUIHelper` refuses the XPC connection.
-The HUD is not even a listable window any more (confirmed by diffing
-`CGWindowListCopyWindowInfo` across a real key press), so it is drawn inside
-WindowServer where nothing external can reach it.
-
-The one thing that still produces the genuine HUD is the event a Mac keyboard
-sends. So Glissé posts that same `NSSystemDefined` subtype-8 event. A bare
-media key moves in 1/16 steps, which would ratchet; holding Shift+Option asks for
-quarter steps, measured at exactly 1/64 for both volume and brightness. A full
-sweep is therefore 64 presses — finer than the 16-segment HUD can even draw.
-
-Consequences, stated plainly:
-
-- **This path needs Accessibility permission**, because it posts events. Without
-  it the gesture still works and the value still changes precisely; no display
-  appears, and the menu says why.
-- The keys act on whatever output device and display macOS considers current. So
-  brightness aimed at a **pinned or external display**, or driven over DDC, keeps
-  the precise direct path and forgoes the HUD.
-- Mute is the system's own: sliding to zero produces the real mute HUD.
-
-Flow:
-
-```text
-trackpad gesture
-     ↓
-macOS changes the actual volume / brightness (media key) ──▶ macOS draws its HUD
-     ↓
-value read back ──▶ haptics + end-stop detection stay in step with reality
-```
+The pointer stays in place from the first eligible touch. Lifting, moving
+sideways before activation or adding a second finger releases it. A watchdog
+also releases it if touch frames stop arriving.
 
 ### Settings
 
-Menu bar for the common switches; a small five-tab window for the rest
-(**General**, **Gestures**, **Feedback**, **Displays**, **Advanced**).
+The menu bar contains common switches. Settings has six tabs
+(**General**, **Gestures**, **Feedback**, **Effects**, **Displays**, **Advanced**).
 **Diagnostics…** opens a live text dump — touch source, resolved private-struct
-layout, gesture numbers, audio device, display backends, HUD provider. That
+layout, gesture numbers, audio device, display backends and edge lighting. That
 window refreshes twice a second while open and stops the moment it closes.
 
 Everything lives in `UserDefaults` under one key (`settings.v1`) as JSON, read
@@ -318,9 +265,8 @@ never wipes the others.
                              │
                    ┌─────────┴────────┐
                    ▼                  ▼
-          macOS-owned HUD         Haptics
-       (OSD direct on 13–15,   (MTActuator, detent-gated)
-        media keys on 26+)
+             Edge effect            Haptics
+             (main thread)       (detent-gated)
 ```
 
 Supporting services:
@@ -344,7 +290,7 @@ serial gesture queue (.userInteractive)
       │   engine step → value arithmetic → hardware write
       ├──▶ DisplayServices / Core Audio   fast, synchronous
       ├──▶ DDC coalescer queue            slow, never blocks the gesture
-      ├──▶ HUD (throttled to 60 Hz)
+      ├──▶ Edge lighting (rendered on demand at up to 60 Hz)
       └──▶ haptics (only when a detent changes)
 ```
 
@@ -360,8 +306,8 @@ Two design notes that deviate from an obvious reading of the spec, with reasons:
   that has to stay under ~16 ms. The expensive part (probing DDC, ~100 ms per
   monitor) runs on a utility queue and only on reconfiguration.
 - **Swift language mode 5, not 6.** The Swift 6.4 compiler is used, but strict
-  data-race checking is not enabled: the raw `MultitouchSupport` callback,
-  `CGEventTap` callbacks and the `OSDManager` bridge all cross non-`Sendable` C
+  data-race checking is not enabled. The raw `MultitouchSupport` and
+  `CGEventTap` callbacks cross non-`Sendable` C
   boundaries. Isolation is instead enforced narrowly and explicitly — the pure
   gesture core is `Sendable` end to end and unit tested, everything touching
   AppKit is `@MainActor`, and the raw callback paths only touch value types plus
@@ -382,7 +328,6 @@ A symbol that disappears in a future macOS release degrades that one feature to
 | `MultitouchSupport` (actuator) | `MTActuatorCreateFromDeviceID`, `MTActuatorOpen/Close/IsOpen`, `MTActuatorActuate` | `NSHapticFeedbackManager.defaultPerformer` produces nothing from an `LSUIElement` accessory app that is never the active application — measured, not assumed. Its own documentation scopes it to "user actions in your app". No public alternative exists, and it is also the only source of more than one feedback firmness. |
 | `DisplayServices` | `DisplayServicesGetBrightness`, `DisplayServicesSetBrightness`, `DisplayServicesCanChangeBrightness`, `DisplayServicesGet/SetLinearBrightness` | No public API sets the built-in backlight. `IODisplaySetFloatParameter` worked on Intel; the Apple Silicon backlight is not an `IODisplay` parameter. |
 | `CoreDisplay` | `CoreDisplay_Display_Get/SetUserBrightness` | Fallback only, and only after being cross-checked against `DisplayServices` (see below). |
-| `OSD` | `OSDManager`, `-showImage:onDisplayID:priority:msecUntilFade:filledChiclets:totalChiclets:locked:` | No public API shows the system volume/brightness HUD. Reached through `NSClassFromString` + `respondsToSelector`, wrapped in `@try`. |
 | `IOKit` (undeclared) | `IOAVServiceCreateWithService`, `IOAVServiceReadI2C`, `IOAVServiceWriteI2C` | The only way to reach a monitor's I2C channel on Apple Silicon. macOS has no external-brightness API at all. |
 
 ### The `MTTouch` problem, and how it is handled
@@ -442,8 +387,7 @@ login. It leaves the system firewall and other apps unchanged. On failure,
 the process exits with status 78.
 
 Apple documents [Accessibility restrictions in App Sandbox](https://developer.apple.com/documentation/security/protecting-user-data-with-app-sandbox).
-To retain the system overlay, typing detection, modifier toggles and middle
-click, Glissé Local uses a narrower process policy. The underlying
+Glissé Local uses a network-specific process policy. The underlying
 `sandbox_init` interface is deprecated. A future macOS release could
 prevent the app from starting. This policy limits direct networking only.
 It does not isolate file access or control other apps, system services,
@@ -490,27 +434,6 @@ gesture thread never waits on I2C.
 
 ## Known limitations
 
-Real ones, not hedging.
-
-First, what *was* verified on this hardware (macOS 27.0 / M2 Pro 14"), so the
-limitations below are read in context: the `MTTouch` layout reaches `validated`
-under real touches; a real left-edge slide was observed producing brightness
-deltas; volume and brightness writes were confirmed by read-back and restored
-exactly; the native `OSDManager` HUD renders; the vertical-axis verifier reports
-`matchesContract` (finger up = value up); five full teardown-and-re-register
-cycles of the multitouch callbacks all recovered; both the Quit and `SIGTERM`
-shutdown paths exit cleanly with no crash reports.
-
-Now the gaps:
-
-- **The macOS HUD needs Accessibility on macOS 26+, and costs resolution.** It
-  cannot be asked to appear, only produced as a side effect of letting the system
-  perform the change, so adjustments there move in 1/64 steps rather than being
-  truly continuous. Turn the display off in Settings to get continuous control
-  back without it.
-- **Brightness on a pinned or external display gets no HUD.** The media keys
-  address whatever display macOS considers current; there is no way to aim them.
-  Those displays keep the precise DDC/DisplayServices path.
 - **`NSHapticFeedbackManager` is silent for this app.** It produces nothing from a
   background accessory app, so haptics go through `MTActuator`. The public API
   remains as a fallback for hardware where the actuator cannot be opened, but on a
@@ -559,25 +482,9 @@ network policy could not be applied. Use a normal macOS Terminal session
 to run `make check-network`. A process already running under another sandbox
 may be unable to apply this restriction.
 
-**Sliding works, but no brightness/volume HUD appears.**
-Expected on macOS 26 and later without Accessibility. Glissé draws no HUD of its
-own; it asks macOS to draw the real one. The private OSD route that worked on
-macOS 13–15 does nothing on 26+, so the only remaining route is synthesising the
-machine's own media keys — and posting events requires **Accessibility**. Grant
-it (macOS 27: **System Settings → Device Control and Data Access →
-Accessibility**; macOS 13–26: **System Settings → Privacy & Security →
-Accessibility**), and the HUD appears without restarting the app. Also check
-**macOS On-Screen Display** is ticked in the menu. Confirm the route with:
-
-```bash
-"/Applications/Glissé Local.app/Contents/MacOS/GlisseLocal" --hudtest
-```
-
-If the Accessibility toggle refuses to stick, reset the entry and grant it again:
-
-```bash
-tccutil reset Accessibility local.glisse.Trackpad
-```
+**Sliding works but the lights are missing.**
+Choose **Edge Effects → Glow** and try **Settings → Effects → Preview**.
+Raise the intensity if the light is hard to see against your desktop.
 
 **Nothing happens when I slide.**
 Open **Diagnostics…**. Check, in order: `active source` is not `none`;
@@ -604,12 +511,9 @@ switch is there. The verdict needs roughly 10–30 seconds of ordinary pointer u
 before it settles; until then it reads `undetermined`, which is not a problem.
 
 **The pointer is stuck.**
-It should not be possible: the pointer is released on gesture end, cancel, sleep,
-lock, app deactivation, permission loss, a 1 s watchdog with no gesture
-heartbeat, `SIGTERM`/`SIGINT`/`SIGHUP`, and `atexit`. If it ever does happen,
-quitting Glissé releases it. To fix it by hand from any Mac:
-`osascript -e 'do shell script "true"'` will not help — instead run
-`python3 -c "import Quartz; Quartz.CGAssociateMouseAndMouseCursorPosition(1)"`.
+Lift all fingers from the trackpad. The hold ends when the gesture ends or
+the watchdog detects a stopped stream of touch frames. Quitting Glissé also
+releases the pointer.
 
 **Launch at Login will not stick.**
 It only auto-registers from `/Applications` or `~/Applications`. Check the state
@@ -647,13 +551,11 @@ glisse/
 │   │   ├── GLMultitouchBridge.h  raw trackpad contacts
 │   │   ├── GLHapticActuator.h    MTActuator; works from a background app
 │   │   ├── GLBrightnessBridge.h  DisplayServices + CoreDisplay + IODisplay
-│   │   ├── GLOSDBridge.h         system HUD: OSDUIHelper + OSDManager routes
 │   │   └── GLDDCBridge.h         IOAVService / IOI2C transport
 │   ├── GLNetworkPolicy.c         blocks direct networking on startup
 │   ├── GLMultitouchBridge.m      dlsym, layout validation, frame conversion
 │   ├── GLHapticActuator.m
 │   ├── GLBrightnessBridge.m
-│   ├── GLOSDBridge.m
 │   └── GLDDCBridge.m
 │
 ├── Sources/GlisseKit/
@@ -695,22 +597,22 @@ glisse/
 │   │   ├── BuiltIn/DisplayServicesBrightnessBackend.swift
 │   │   └── DDC/DDCBrightnessBackend.swift
 │   ├── HUD/
-│   │   ├── SystemHUDProviding.swift   OS-owned HUD only; no custom overlay
-│   │   ├── NativeSystemHUDProvider.swift
-│   │   └── HUDCoordinator.swift       OSD-direct vs media-keys vs none
+│   │   ├── EdgeEffectController.swift  temporary click-through light
+│   │   └── EdgeEffectRenderer.swift    Core Graphics drawing
 │   ├── Feedback/HapticFeedbackService.swift
 │   ├── Input/
 │   │   ├── KeyboardMonitor.swift
 │   │   ├── ModifierMonitor.swift
-│   │   ├── MediaKeyController.swift   synthesises the real media keys
+│   │   ├── OptionalInputAccess.swift   read-only capability checks
 │   │   ├── CursorController.swift
 │   │   └── MiddleClickSynthesizer.swift
-│   ├── Permissions/PermissionManager.swift
 │   ├── Login/LoginItemManager.swift
 │   ├── Preferences/
 │   │   ├── AppSettings.swift
 │   │   ├── SettingsStore.swift
 │   │   ├── SettingsView.swift
+│   │   ├── EdgeEffectSettings.swift
+│   │   ├── EffectsSettingsView.swift
 │   │   └── DiagnosticsWindowController.swift
 │   └── Utilities/
 │       ├── Branding.swift             the display name, in one place
@@ -725,7 +627,7 @@ glisse/
     ├── EdgeGestureEngineTests.swift   the gesture matrix
     ├── ThreeFingerTapTests.swift
     ├── GestureSessionTests.swift      + typing suppression, throttler
-    ├── MappingTests.swift             volume, mute, DDC, HUD, haptics, keys
+    ├── MappingTests.swift             volume, mute, DDC and haptics
     ├── SettingsStoreTests.swift
     └── GestureFuzzTests.swift
 ```

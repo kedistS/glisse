@@ -2,7 +2,7 @@
 //  MappingTests.swift
 //  GlisseTests
 //
-//  Value arithmetic: relative adjustment, mute coupling, DDC scaling and HUD
+//  Value arithmetic: relative adjustment, mute coupling, DDC scaling and haptic
 //  quantisation. These are the calculations that decide what actually gets
 //  written to hardware, so they are tested away from the hardware.
 //
@@ -155,22 +155,6 @@ final class BrightnessMappingTests: XCTestCase {
         XCTAssertEqual(DDCScaling.native(normalized: -.infinity, maximum: 100), 0)
     }
 
-    // MARK: HUD quantisation
-
-    func testChicletsRoundHalfUp() {
-        XCTAssertEqual(HUDScaling.filledChiclets(level: 0.0, total: 16), 0)
-        XCTAssertEqual(HUDScaling.filledChiclets(level: 1.0, total: 16), 16)
-        XCTAssertEqual(HUDScaling.filledChiclets(level: 0.5, total: 16), 8)
-        // A nudge off zero should light the first segment.
-        XCTAssertEqual(HUDScaling.filledChiclets(level: 0.04, total: 16), 1)
-    }
-
-    func testChicletsNeverExceedTotal() {
-        XCTAssertEqual(HUDScaling.filledChiclets(level: 5.0, total: 16), 16)
-        XCTAssertEqual(HUDScaling.filledChiclets(level: -5.0, total: 16), 0)
-        XCTAssertEqual(HUDScaling.filledChiclets(level: 0.5, total: 0), 0)
-    }
-
     // MARK: Quantisation helper used by haptics
 
     func testQuantizationProducesStableDetents() {
@@ -298,99 +282,5 @@ final class HapticStrengthTests: XCTestCase {
         service.hitLimit()
         service.endGesture()
         XCTAssertFalse(service.isEnabled)
-    }
-}
-
-final class MediaKeyStepperTests: XCTestCase {
-
-    private func stepper(step: Double = 1.0 / 64.0, cap: Int = 6) -> MediaKeyStepper {
-        MediaKeyStepper(step: step, maximumStepsPerCall: cap)
-    }
-
-    func testExactlyOneStepEmitsOnePress() {
-        var s = stepper()
-        let outcome = s.consume(delta: 1.0 / 64.0)
-        XCTAssertEqual(outcome, .init(steps: 1, increasing: true))
-    }
-
-    func testSubStepMovementEmitsNothingButIsBanked() {
-        var s = stepper()
-        XCTAssertEqual(s.consume(delta: 0.005).steps, 0)
-        XCTAssertEqual(s.consume(delta: 0.005).steps, 0)
-        XCTAssertGreaterThan(s.residual, 0)
-    }
-
-    /// The property that makes a slow slide work at all: many tiny deltas must
-    /// eventually add up to a press rather than being discarded.
-    func testManyTinyDeltasAccumulateIntoPresses() {
-        var s = stepper()
-        var total = 0
-        for _ in 0..<64 {
-            total += s.consume(delta: 1.0 / 256.0).steps
-        }
-        // 64 * (1/256) = 0.25 of the range = 16 steps of 1/64.
-        XCTAssertEqual(total, 16)
-    }
-
-    func testNegativeDeltaStepsDown() {
-        var s = stepper()
-        let outcome = s.consume(delta: -1.0 / 64.0)
-        XCTAssertEqual(outcome, .init(steps: 1, increasing: false))
-    }
-
-    func testLargeDeltaIsCapped() {
-        var s = stepper(cap: 6)
-        // Half the range would be 32 presses.
-        XCTAssertEqual(s.consume(delta: 0.5).steps, 6)
-    }
-
-    /// Overflow must be dropped, not banked, or the value keeps moving after the
-    /// finger has stopped.
-    func testCappedOverflowIsNotBanked() {
-        var s = stepper(cap: 6)
-        _ = s.consume(delta: 0.9)
-        XCTAssertEqual(s.residual, 0)
-        XCTAssertEqual(s.consume(delta: 0).steps, 0)
-    }
-
-    /// A reversal must respond immediately rather than first burning through
-    /// credit banked in the other direction.
-    func testReversalDiscardsOppositeResidual() {
-        var s = stepper()
-        XCTAssertEqual(s.consume(delta: 0.014).steps, 0)   // banked, just under 1/64
-        let back = s.consume(delta: -1.0 / 64.0)
-        XCTAssertEqual(back, .init(steps: 1, increasing: false))
-    }
-
-    func testNonFiniteDeltaIsIgnored() {
-        var s = stepper()
-        XCTAssertEqual(s.consume(delta: .nan).steps, 0)
-        XCTAssertEqual(s.consume(delta: .infinity).steps, 0)
-        XCTAssertTrue(s.residual.isFinite)
-    }
-
-    func testResetClearsBankedMovement() {
-        var s = stepper()
-        _ = s.consume(delta: 0.014)
-        s.reset()
-        XCTAssertEqual(s.residual, 0)
-        XCTAssertEqual(s.consume(delta: 0.014).steps, 0)
-    }
-
-    func testZeroStepSizeFallsBackToASaneValue() {
-        var s = stepper(step: 0)
-        XCTAssertEqual(s.consume(delta: 1.0 / 64.0).steps, 1)
-    }
-
-    /// A full-range sweep delivered frame by frame should produce close to 64
-    /// presses: the resolution the fine media key gives.
-    func testFullSweepProducesRoughlySixtyFourPresses() {
-        var s = stepper(cap: 6)
-        var total = 0
-        // 125 frames, as one second of trackpad data would deliver.
-        for _ in 0..<125 {
-            total += s.consume(delta: 1.0 / 125.0).steps
-        }
-        XCTAssertEqual(total, 64, accuracy: 2)
     }
 }

@@ -55,8 +55,7 @@ typedef NS_ENUM(int32_t, GLBrightnessBackendKind) {
 /// @return NO if no backend could read a value.
 + (BOOL)getBrightness:(double *)outValue forDisplay:(CGDirectDisplayID)display;
 
-/// Writes brightness and notifies the system so the Control Centre slider and
-/// the brightness key HUD stay in sync where the notification symbol exists.
+/// Writes brightness and keeps the Control Centre slider in sync when supported.
 + (BOOL)setBrightness:(double)value forDisplay:(CGDirectDisplayID)display;
 
 @end

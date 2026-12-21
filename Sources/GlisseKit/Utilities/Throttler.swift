@@ -3,7 +3,7 @@
 //  GlisseKit
 //
 //  Rate limiting for things that must not run at trackpad-frame frequency:
-//  the HUD, haptic ticks and DDC writes.
+//  haptic ticks and DDC writes.
 //
 //  Deliberately timer-free. Everything here is "may I act now?" evaluated on
 //  an event that already happened, so an idle Glisse schedules nothing and

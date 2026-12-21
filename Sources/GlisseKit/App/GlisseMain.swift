@@ -7,7 +7,7 @@
 //
 //    --probe      one-shot capability report: which private frameworks resolved,
 //                 which trackpads and displays were found, what the audio device
-//                 supports, whether the native HUD is drivable.
+//                 supports, and the active trackpad source.
 //
 //    --diagnose   live stream of normalised touch coordinates. This is how the
 //                 coordinate contract, the edge thresholds and the vertical
@@ -71,11 +71,6 @@ public enum GlisseMain {
             return
         }
 
-        if flags.contains("--hudtest") {
-            runHUDTest()
-            return
-        }
-
         if flags.contains("--login-item") {
             let argv = Array(arguments.dropFirst())
             let action = argv.firstIndex(of: "--login-item").flatMap { index -> String? in
@@ -100,8 +95,7 @@ public enum GlisseMain {
           --source X     with --probe/--diagnose: force "mt" or "appkit"
           --export-icon D  write AppIcon.iconset plus logo previews into D
           --haptictest   fire every trackpad actuation pattern in turn, labelled
-          --hudtest      try each system-HUD route in turn
-          --selftest     exercise the volume, brightness and HUD paths for real,
+          --selftest     test real volume and brightness changes,
                          then restore the original values
           --login-item status|enable|disable
           --version      print the version
@@ -263,102 +257,6 @@ public enum GlisseMain {
         print("\nWhich pattern numbers felt light / medium / strong?")
     }
 
-    // MARK: - HUD route test
-
-    /// Tries each route to the system HUD in isolation, holding each one on screen
-    /// long enough to see, and reports whether OSDUIHelper was activated.
-    private static func runHUDTest() {
-        print("\(Branding.displayName) HUD route test")
-        print("========================")
-        print("Watch the screen. Each route shows a rising volume HUD for ~4 s.\n")
-
-        func helperIsRunning() -> Bool {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
-            process.arguments = ["-x", "OSDUIHelper"]
-            process.standardOutput = Pipe()
-            process.standardError = Pipe()
-            try? process.run()
-            process.waitUntilExit()
-            return process.terminationStatus == 0
-        }
-
-        print("OSDUIHelper running before test : \(helperIsRunning())")
-
-        let routes: [(String, GLOSDRoute)] = [
-            ("OSDUIHelper (XPC)", .osduiHelper),
-            ("OSDManager", .osdManager),
-        ]
-
-        for (name, route) in routes {
-            print("\n--- route: \(name)")
-            GLOSDBridge.overrideRoute(route)
-
-            var accepted = 0
-            for step in 0...8 {
-                let level = Double(step) / 8.0
-                if GLOSDBridge.show(.speaker, level: level, chiclets: 16,
-                                    onDisplay: CGMainDisplayID()) {
-                    accepted += 1
-                }
-                Thread.sleep(forTimeInterval: 0.45)
-            }
-            print("    calls accepted        : \(accepted)/9")
-            print("    OSDUIHelper running   : \(helperIsRunning())")
-            print("    bridge reports route  : \(GLOSDBridge.activeRoute.rawValue)")
-            Thread.sleep(forTimeInterval: 1.0)
-        }
-
-        GLOSDBridge.overrideRoute(.none)
-        print("\n--- automatic selection")
-        print(GLOSDBridge.diagnosticsDescription())
-
-        // ---- Media keys: the only route to the OS HUD on macOS 26+ --------
-        print("--- media keys (what macOS 26+ needs)")
-        let keys = MediaKeyController()
-        print("    accessibility         : \(keys.isAvailable ? "granted" : "NOT granted")")
-
-        guard keys.isAvailable else {
-            print("""
-
-                Cannot test: posting media key events needs Accessibility.
-                Grant it to this binary (or to Glissé Local.app) and run again.
-                """)
-            return
-        }
-
-        // Ramp up then back down, so the net change is zero but the genuine HUD
-        // is driven the whole way.
-        print("    stepping volume up 12 fine steps, then back down …")
-        for _ in 0..<12 {
-            keys.apply(delta: MediaKeyController.fineStep, to: .volume)
-            Thread.sleep(forTimeInterval: 0.12)
-        }
-        Thread.sleep(forTimeInterval: 0.6)
-        for _ in 0..<12 {
-            keys.apply(delta: -MediaKeyController.fineStep, to: .volume)
-            Thread.sleep(forTimeInterval: 0.12)
-        }
-
-        Thread.sleep(forTimeInterval: 0.8)
-        print("    stepping brightness up 12 fine steps, then back down …")
-        for _ in 0..<12 {
-            keys.apply(delta: MediaKeyController.fineStep, to: .brightness)
-            Thread.sleep(forTimeInterval: 0.12)
-        }
-        Thread.sleep(forTimeInterval: 0.6)
-        for _ in 0..<12 {
-            keys.apply(delta: -MediaKeyController.fineStep, to: .brightness)
-            Thread.sleep(forTimeInterval: 0.12)
-        }
-
-        print("""
-
-            Did the real macOS volume HUD appear, then the real brightness HUD?
-            Volume and brightness should both be back where they started.
-            """)
-    }
-
     // MARK: - Login item
 
     /// Inspect or change the SMAppService registration from the terminal.
@@ -484,33 +382,6 @@ public enum GlisseMain {
             }
         }
 
-        // ---- HUD ----------------------------------------------------------
-        //
-        // The requirement is "a HUD is available", not "the native one is". On
-        // macOS 26+ the private OSD interface draws nothing, so the bridge reports
-        // itself unavailable and Glisse's own panel takes over. That is the
-        // designed outcome, not a failure.
-        print("\nHUD")
-        let native = NativeSystemHUDProvider()
-        let majorVersion = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
-
-        if native.isAvailable {
-            print("       native system HUD is drivable")
-            native.showVolume(level: 0.5, muted: false)
-            Thread.sleep(forTimeInterval: 0.6)
-            native.showBrightness(level: 0.5, display: nil)
-            Thread.sleep(forTimeInterval: 0.6)
-            check("native HUD survived two calls", native.isAvailable,
-                  "two HUDs should have appeared on screen")
-        } else {
-            print("       native system HUD not drivable — using Glisse's own panel")
-            check("native HUD correctly reports unavailable rather than failing silently",
-                  majorVersion >= 26,
-                  "macOS \(majorVersion); the private OSD path draws nothing on 26+")
-        }
-        check("a HUD provider is available", true, native.isAvailable
-              ? "native" : "Glisse panel (run --hudtest to see it)")
-
         // ---- Haptics -------------------------------------------------------
         //
         // Firmness cannot be measured from software, so this verifies only that a
@@ -563,12 +434,12 @@ public enum GlisseMain {
         // ---- Cursor freeze failsafe ---------------------------------------
         print("\nCursor freeze")
         let cursor = CursorController()
-        cursor.freeze()
+        cursor.update(tracking: true, deviceID: "selftest")
         let frozen = cursor.isFrozen
-        cursor.release()
+        cursor.update(tracking: false, deviceID: "selftest")
         check("freeze then release leaves cursor attached", frozen && !cursor.isFrozen)
 
-        cursor.freeze()
+        cursor.update(tracking: true, deviceID: "selftest")
         cursor.forceRelease(reason: "self test")
         check("forceRelease is effective", !cursor.isFrozen)
         cursor.forceRelease(reason: "self test, already released")
@@ -657,7 +528,6 @@ public enum GlisseMain {
         print("==========================")
         print("macOS            : \(ProcessInfo.processInfo.operatingSystemVersionString)")
         print("architecture     : \(AppCoordinator.architecture)")
-        print("accessibility    : \(AXIsProcessTrusted() ? "granted" : "NOT granted")")
         print("")
 
         print("Direct networking: blocked by local process policy")
@@ -698,9 +568,6 @@ public enum GlisseMain {
             print("  \(target.name): brightness \(value)")
         }
         print("")
-
-        // HUD
-        print(GLOSDBridge.diagnosticsDescription())
 
         // Give MultitouchSupport a beat to prove it is delivering frames if a
         // finger happens to be on the trackpad.

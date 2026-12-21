@@ -10,9 +10,8 @@
 //  and more accurate than tracking flagsChanged events.
 //
 //  Toggle mode does need the keyboard tap, because it has to notice a key press
-//  the user makes while Glisse is in the background. When Accessibility is
-//  missing, toggle mode reports "unavailable" instead of silently behaving like
-//  `.none`.
+//  the user makes while Glissé is in the background. The controls appear
+//  only when keyboard monitoring is already available.
 //
 
 import AppKit

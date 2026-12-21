@@ -34,8 +34,7 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertFalse(settings.fineControl)
         XCTAssertFalse(settings.swapSides)
         XCTAssertFalse(settings.bottomQuarterOnly)
-        XCTAssertFalse(settings.freezeCursor)
-        XCTAssertTrue(settings.smartTypingDetection)
+        XCTAssertFalse(settings.smartTypingDetection)
         XCTAssertTrue(settings.hapticsEnabled)
         XCTAssertFalse(settings.threeFingerMiddleClick)
         XCTAssertEqual(settings.modifierMode, .none)
@@ -135,7 +134,7 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(settings.edgeWidth, 0.11, accuracy: 1e-12)
         // Untouched keys keep their defaults rather than becoming zero.
         XCTAssertEqual(settings.rightEdgeAction, .volume)
-        XCTAssertTrue(settings.smartTypingDetection)
+        XCTAssertFalse(settings.smartTypingDetection)
         XCTAssertEqual(settings.sensitivity, AppSettings.default.sensitivity, accuracy: 1e-12)
     }
 

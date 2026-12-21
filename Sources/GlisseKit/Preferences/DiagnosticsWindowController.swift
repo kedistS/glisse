@@ -3,7 +3,7 @@
 //  GlisseKit
 //
 //  A plain monospaced text dump: touch source state, resolved MTTouch layout,
-//  live gesture numbers, audio device, display backends, HUD provider.
+//  live gesture numbers, audio device, display backends and edge effects.
 //
 //  This is the window that answers "why did it not trigger" and "which backend
 //  is my monitor using". It refreshes while visible and stops the moment it is

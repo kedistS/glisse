@@ -210,8 +210,7 @@ public final class CoreAudioVolumeController: VolumeControlling, @unchecked Send
         case .mainScalar:
             return try Self.scalar(device, kAudioDevicePropertyVolumeScalar, kAudioObjectPropertyElementMain)
         case .perChannel(let channels):
-            // Report the loudest channel: matches how the system HUD behaves
-            // when channels are unbalanced.
+            // Report the loudest channel when channels are unbalanced.
             var best = 0.0
             for channel in channels {
                 if let value = try? Self.scalar(device, kAudioDevicePropertyVolumeScalar, channel) {

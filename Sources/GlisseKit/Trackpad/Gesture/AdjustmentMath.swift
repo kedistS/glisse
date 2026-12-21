@@ -85,15 +85,3 @@ public enum DDCScaling {
         return clamp01(Double(min(native, maximum)) / Double(maximum))
     }
 }
-
-// MARK: - Chiclets
-
-public enum HUDScaling {
-    /// Filled segments for a metered HUD. Rounds half up so nudging off zero
-    /// lights the first segment, matching the system's behaviour.
-    public static func filledChiclets(level: Double, total: Int) -> Int {
-        guard total > 0 else { return 0 }
-        let filled = (clamp01(level) * Double(total)).rounded()
-        return clamp(Int(filled), 0, total)
-    }
-}

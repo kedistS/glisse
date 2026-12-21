@@ -45,12 +45,5 @@
 	<key>NSHumanReadableCopyright</key>
 	<string>Based on Glissé © 2026 Helga. MIT license.</string>
 
-	<!--
-	  macOS does not surface a purpose string for the Accessibility (AXAPI)
-	  permission the way it does for Camera/Mic, but including it documents intent
-	  and is harmless.
-	-->
-	<key>NSAccessibilityUsageDescription</key>
-	<string>Glissé Local uses Accessibility access to show the macOS volume and brightness display while you slide, to pause gestures while you type, to keep the pointer still, and to synthesise a middle click for the optional three-finger tap.</string>
 </dict>
 </plist>

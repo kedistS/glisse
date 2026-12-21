@@ -144,7 +144,6 @@ public struct AppSettings: Codable, Equatable, Sendable {
     // Gesture shaping
     public var fineControl: Bool
     public var bottomQuarterOnly: Bool
-    public var freezeCursor: Bool
     public var smartTypingDetection: Bool
     public var modifierMode: ModifierMode
 
@@ -153,12 +152,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// macOS has no haptic intensity control, so "strength" selects one of the
     /// three fixed feedback patterns plus a matching tick density.
     public var hapticStrength: HapticStrength
-    /// Show the macOS on-screen display while adjusting.
-    ///
-    /// There is no Glisse-drawn HUD; this only controls whether the OS-owned one
-    /// is triggered. On macOS 26+ that requires routing the change through
-    /// synthesised media keys, which needs Accessibility permission.
-    public var hudEnabled: Bool
+    public var effects = EdgeEffectSettings()
     public var menuBarIcon: MenuBarIconStyle
 
     // Extras
@@ -211,13 +205,11 @@ public struct AppSettings: Codable, Equatable, Sendable {
 
         fineControl: false,
         bottomQuarterOnly: false,
-        freezeCursor: false,
-        smartTypingDetection: true,
+        smartTypingDetection: false,
         modifierMode: .none,
 
         hapticsEnabled: true,
         hapticStrength: .medium,
-        hudEnabled: true,
         menuBarIcon: .mark,
 
         threeFingerMiddleClick: false,
@@ -253,6 +245,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// edge width that makes the whole trackpad a slider.
     public func validated() -> AppSettings {
         var s = self
+        s.effects.intensity = clamp(sanitized(s.effects.intensity, fallback: 0.75), 0.1, 1.0)
         s.sensitivity = clamp(sanitized(s.sensitivity, fallback: 1.4), 0.2, 6.0)
         s.fineSensitivity = clamp(sanitized(s.fineSensitivity, fallback: 0.4), 0.05, 3.0)
         s.edgeWidth = clamp(sanitized(s.edgeWidth, fallback: 0.08), 0.04, 0.15)

@@ -22,22 +22,11 @@ public final class MiddleClickSynthesizer {
     private var lastClick: TimeInterval = -.greatestFiniteMagnitude
     private let lock = NSLock()
 
-    public private(set) var isAvailable: Bool = false
-
-    public init() {
-        refreshAvailability()
-    }
-
-    public func refreshAvailability() {
-        isAvailable = AXIsProcessTrusted()
-    }
+    public init() {}
 
     @discardableResult
     public func performMiddleClick() -> Bool {
-        guard AXIsProcessTrusted() else {
-            Log.input.warning("middle click requested without Accessibility permission")
-            return false
-        }
+        guard OptionalInputAccess.current.clicks else { return false }
 
         lock.lock()
         let now = MonotonicClock.now()

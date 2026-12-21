@@ -2,7 +2,7 @@
 #
 # The SwiftPM package produces a plain Mach-O executable. macOS needs a real
 # .app bundle for: LSUIElement (no Dock icon), a stable bundle identifier for
-# Accessibility permission, SMAppService login-item registration, and code
+# SMAppService login-item registration, and code
 # signing. This Makefile assembles that bundle.
 #
 # Common targets:
@@ -45,7 +45,7 @@ ifeq ($(origin DEVELOPER_DIR), undefined)
   endif
 endif
 
-.PHONY: all debug release build bundle run diagnose diagnose-appkit probe selftest haptictest hudtest test clean dmg icon signing-identity print-bin
+.PHONY: all debug release build bundle run diagnose diagnose-appkit probe selftest haptictest test clean dmg icon signing-identity print-bin
 
 all: debug
 
@@ -108,7 +108,7 @@ probe: build
 	BIN_PATH="$$($(SWIFT) build -c $(CONFIG) --show-bin-path)"; \
 	"$$BIN_PATH/$(APP_NAME)" --probe
 
-# Exercises the real volume/brightness/HUD paths and restores what it changed.
+# Exercises the real volume/brightness paths and restores what it changed.
 selftest: build
 	@set -euo pipefail; \
 	BIN_PATH="$$($(SWIFT) build -c $(CONFIG) --show-bin-path)"; \
@@ -120,12 +120,6 @@ haptictest: build
 	@set -euo pipefail; \
 	BIN_PATH="$$($(SWIFT) build -c $(CONFIG) --show-bin-path)"; \
 	"$$BIN_PATH/$(APP_NAME)" --haptictest
-
-# Tries each route to the system HUD, then shows Glisse's own panel.
-hudtest: build
-	@set -euo pipefail; \
-	BIN_PATH="$$($(SWIFT) build -c $(CONFIG) --show-bin-path)"; \
-	"$$BIN_PATH/$(APP_NAME)" --hudtest
 
 .PHONY: verify check check-features check-network
 verify:
@@ -170,7 +164,7 @@ dmg:
 clean:
 	rm -rf .build $(BUILD_DIR) $(DIST_DIR)
 
-# Creates a stable self-signed identity so Accessibility survives rebuilds.
+# Creates a stable self-signed identity for repeatable signing across rebuilds.
 # Touches only the login keychain; see the script header.
 signing-identity:
 	@$(SHELL) Scripts/make-signing-identity.sh

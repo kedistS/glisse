@@ -5,11 +5,6 @@
 //  One listen-only CGEventTap for keyboard activity, feeding typing suppression
 //  and modifier-toggle detection.
 //
-//  Requires Accessibility. Without it Glisse still works — edge gestures come
-//  from MultitouchSupport, which needs no permission — but typing suppression
-//  and toggle-mode modifiers are unavailable, and the menu says so rather than
-//  pretending.
-//
 //  The tap is `.listenOnly`, so it can never swallow or alter a keystroke. If
 //  macOS disables it (timeout, or the user revoking permission mid-session) it
 //  is re-armed, and if that fails the monitor reports itself stopped.
@@ -19,6 +14,7 @@ import AppKit
 import Foundation
 
 public final class KeyboardMonitor {
+    private enum MonitorError: Error { case unavailable }
 
     /// Non-modifier key went down. Carries the monotonic timestamp.
     public var onKeyDown: ((TimeInterval) -> Void)?
@@ -39,8 +35,8 @@ public final class KeyboardMonitor {
 
     public func start() throws {
         guard !isRunning else { return }
-        guard AXIsProcessTrusted() else {
-            throw PermissionError.accessibilityNotGranted
+        guard OptionalInputAccess.current.keyboard else {
+            throw MonitorError.unavailable
         }
 
         let mask: CGEventMask =
@@ -62,7 +58,7 @@ public final class KeyboardMonitor {
             callback: callback,
             userInfo: Unmanaged.passUnretained(self).toOpaque()
         ) else {
-            throw PermissionError.eventTapDenied
+            throw MonitorError.unavailable
         }
 
         eventTap = tap

@@ -83,16 +83,15 @@ public final class SettingsStore: @unchecked Sendable {
             // for anything missing by round-tripping through a dictionary.
             return try JSONDecoder().decode(AppSettings.self, from: data).validated()
         } catch {
+            if let migrated = Self.lenientDecode(data) { return migrated }
             Log.settings.warning("""
                 stored settings could not be decoded (\(error.localizedDescription, privacy: .public)); \
                 falling back to defaults
                 """)
-            return Self.lenientDecode(data) ?? .default
+            return .default
         }
     }
 
-    /// Reads preferences left behind by the app's previous bundle identifier.
-    ///
     /// Merges stored values over the defaults key by key. Lets a settings file
     /// written by an older build survive adding a new preference.
     private static func lenientDecode(_ data: Data) -> AppSettings? {

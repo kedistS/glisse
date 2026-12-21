@@ -17,17 +17,15 @@ public protocol MenuActionHandling: AnyObject {
     func toggleFineControl()
     func toggleSwapSides()
     func toggleBottomQuarter()
-    func toggleFreezeCursor()
     func toggleHaptics()
     func setHapticStrength(_ strength: HapticStrength)
-    func toggleNativeHUD()
+    func setEdgeEffect(_ style: EdgeEffectStyle)
     func toggleThreeFingerMiddleClick()
     func toggleSmartTyping()
     func setModifierMode(_ mode: ModifierMode)
     func setBrightnessTarget(_ target: BrightnessTarget)
     func pinDisplay(_ displayID: UInt32?)
     func toggleLaunchAtLogin()
-    func openPermissions()
     func openSettings()
     func openDiagnostics()
     func showAbout()
@@ -98,41 +96,23 @@ public final class MenuBuilder {
         menu.addItem(toggle("Swap Sides", state.settings.swapSides, #selector(MenuTarget.swapToggled)))
         menu.addItem(toggle("Bottom Quarter Only", state.settings.bottomQuarterOnly,
                             #selector(MenuTarget.bottomQuarterToggled)))
-        menu.addItem(toggle("Freeze Cursor While Adjusting", state.settings.freezeCursor,
-                            #selector(MenuTarget.freezeCursorToggled)))
         menu.addItem(hapticSubmenuItem(state: state))
+        menu.addItem(effectSubmenuItem(current: state.settings.effects.style))
 
-        let hudItem = toggle("macOS On-Screen Display", state.settings.hudEnabled,
-                             #selector(MenuTarget.hudToggled))
-        hudItem.toolTip = state.accessibilityGranted
-            ? "Mechanism: \(state.hudProviderName)"
-            : "Needs Accessibility permission — \(Branding.displayName) shows the system display, "
-              + "not one of its own, and the only way to trigger it is to let macOS "
-              + "perform the change."
-        menu.addItem(hudItem)
-
-        let typing = toggle("Pause While Typing", state.settings.smartTypingDetection,
-                            #selector(MenuTarget.smartTypingToggled))
-        if !state.accessibilityGranted {
-            typing.isEnabled = false
-            typing.toolTip = "Requires Accessibility permission"
+        if state.inputAccess.keyboard {
+            menu.addItem(toggle("Pause While Typing", state.settings.smartTypingDetection,
+                                #selector(MenuTarget.smartTypingToggled)))
         }
-        menu.addItem(typing)
-
-        let middleClick = toggle("Three-Finger Tap = Middle Click",
-                                 state.settings.threeFingerMiddleClick,
-                                 #selector(MenuTarget.middleClickToggled))
-        if !state.accessibilityGranted {
-            middleClick.isEnabled = false
-            middleClick.toolTip = "Requires Accessibility permission"
+        if state.inputAccess.clicks {
+            menu.addItem(toggle("Three-Finger Tap = Middle Click", state.settings.threeFingerMiddleClick,
+                                #selector(MenuTarget.middleClickToggled)))
         }
-        menu.addItem(middleClick)
 
         menu.addItem(.separator())
 
         // ---- Modifier -----------------------------------------------------
         menu.addItem(modifierSubmenuItem(current: state.settings.modifierMode,
-                                         accessibilityGranted: state.accessibilityGranted))
+                                         allowToggle: state.inputAccess.keyboard))
 
         // ---- Brightness target -------------------------------------------
         menu.addItem(brightnessTargetSubmenuItem(state: state))
@@ -151,12 +131,6 @@ public final class MenuBuilder {
             login.toolTip = "Approve \(Branding.displayName) in System Settings > General > Login Items"
         }
         menu.addItem(login)
-
-        let permissions = item("Permissions\u{2026}", #selector(MenuTarget.permissionsOpened))
-        permissions.image = NSImage(
-            systemSymbolName: state.accessibilityGranted ? "checkmark.shield" : "exclamationmark.shield",
-            accessibilityDescription: nil)
-        menu.addItem(permissions)
 
         menu.addItem(item("Settings\u{2026}", #selector(MenuTarget.settingsOpened), key: ","))
         menu.addItem(item("Diagnostics\u{2026}", #selector(MenuTarget.diagnosticsOpened)))
@@ -195,6 +169,18 @@ public final class MenuBuilder {
         return item
     }
 
+    private func effectSubmenuItem(current: EdgeEffectStyle) -> NSMenuItem {
+        let item = NSMenuItem(title: "Edge Effects: \(current.title)", action: nil, keyEquivalent: "")
+        let submenu = NSMenu()
+        for style in EdgeEffectStyle.allCases {
+            let option = toggle(style.title, style == current, #selector(MenuTarget.effectChosen(_:)))
+            option.representedObject = style.rawValue
+            submenu.addItem(option)
+        }
+        item.submenu = submenu
+        return item
+    }
+
     private func hapticSubmenuItem(state: MenuState) -> NSMenuItem {
         let enabled = state.settings.hapticsEnabled
         let label = enabled ? state.settings.hapticStrength.displayName : "Off"
@@ -224,7 +210,7 @@ public final class MenuBuilder {
     }
 
     private func modifierSubmenuItem(current: ModifierMode,
-                                     accessibilityGranted: Bool) -> NSMenuItem {
+                                     allowToggle: Bool) -> NSMenuItem {
         let item = NSMenuItem(title: "Modifier: \(current.displayName)", action: nil, keyEquivalent: "")
         let submenu = NSMenu()
         submenu.autoenablesItems = false
@@ -246,6 +232,10 @@ public final class MenuBuilder {
             submenu.addItem(option)
         }
 
+        guard allowToggle else {
+            item.submenu = submenu
+            return item
+        }
         submenu.addItem(.separator())
         for key in ModifierKeyChoice.allCases {
             let option = NSMenuItem(title: "Toggle with \(key.displayName)",
@@ -253,10 +243,6 @@ public final class MenuBuilder {
                                     keyEquivalent: "")
             option.state = current == .toggle(key) ? .on : .off
             option.representedObject = "toggle:\(key.rawValue)"
-            if !accessibilityGranted {
-                option.isEnabled = false
-                option.toolTip = "Toggle mode requires Accessibility permission"
-            }
             submenu.addItem(option)
         }
 
@@ -344,7 +330,6 @@ final class MenuTarget: NSObject {
     @objc func fineToggled() { handler?.toggleFineControl() }
     @objc func swapToggled() { handler?.toggleSwapSides() }
     @objc func bottomQuarterToggled() { handler?.toggleBottomQuarter() }
-    @objc func freezeCursorToggled() { handler?.toggleFreezeCursor() }
     @objc func hapticsToggled() { handler?.toggleHaptics() }
 
     @objc func hapticsOffChosen() {
@@ -356,11 +341,14 @@ final class MenuTarget: NSObject {
               let strength = HapticStrength(rawValue: raw) else { return }
         handler?.setHapticStrength(strength)
     }
-    @objc func hudToggled() { handler?.toggleNativeHUD() }
+    @objc func effectChosen(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let style = EdgeEffectStyle(rawValue: raw) else { return }
+        handler?.setEdgeEffect(style)
+    }
     @objc func smartTypingToggled() { handler?.toggleSmartTyping() }
     @objc func middleClickToggled() { handler?.toggleThreeFingerMiddleClick() }
     @objc func launchAtLoginToggled() { handler?.toggleLaunchAtLogin() }
-    @objc func permissionsOpened() { handler?.openPermissions() }
     @objc func settingsOpened() { handler?.openSettings() }
     @objc func diagnosticsOpened() { handler?.openDiagnostics() }
     @objc func aboutShown() { handler?.showAbout() }

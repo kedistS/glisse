@@ -8,7 +8,7 @@
 //  Modes:
 //    (no args)    normal menu-bar app
 //    --diagnose   terminal tool that prints live normalised touch frames
-//    --probe      one-shot capability report (devices, displays, audio, HUD)
+//    --probe      one-shot capability report (devices, displays, audio)
 //    --version
 //
 

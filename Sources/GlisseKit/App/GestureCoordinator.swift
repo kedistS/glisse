@@ -13,7 +13,7 @@
 //            |  engine step, value arithmetic, hardware write
 //            +--> DisplayServices / Core Audio  (fast, synchronous)
 //            +--> DDC coalescer queue           (slow, off this thread)
-//            +--> HUD (throttled)  +  haptics (detent-gated)
+//            +--> Edge lighting + haptics
 //
 //  Nothing here touches AppKit on the gesture queue. Backpressure is handled by
 //  dropping frames rather than queueing them: a stale finger position is worth
@@ -36,9 +36,10 @@ public final class GestureCoordinator: @unchecked Sendable {
     private let displayManager: DisplayManager
     private let typingSuppression: TypingSuppressionService
     private let modifierMonitor: ModifierMonitor
-    private let hud: HUDCoordinator
-    private let mediaKeys: MediaKeyController
     private let haptics: HapticFeedbackService
+    public typealias AdjustmentHandler = @MainActor @Sendable
+        (TrackpadEdge, EdgeAssignment, Double, CGDirectDisplayID?) -> Void
+    private let onAdjustment: AdjustmentHandler?
     private let cursor: CursorController
     private let middleClick: MiddleClickSynthesizer
     /// Confirms the vertical coordinate contract against this machine. Stops
@@ -63,9 +64,6 @@ public final class GestureCoordinator: @unchecked Sendable {
         var displays: [DisplayTarget]
         var startedMuted: Bool
         var hitLimit: Bool
-        /// How this gesture produces the OS HUD. Decided once, at the start, so it
-        /// cannot change halfway through a slide.
-        var hudMechanism: HUDMechanism
     }
     private var active: ActiveGesture?
 
@@ -84,11 +82,10 @@ public final class GestureCoordinator: @unchecked Sendable {
                 displayManager: DisplayManager,
                 typingSuppression: TypingSuppressionService,
                 modifierMonitor: ModifierMonitor,
-                hud: HUDCoordinator,
-                mediaKeys: MediaKeyController,
                 haptics: HapticFeedbackService,
                 cursor: CursorController,
-                middleClick: MiddleClickSynthesizer) {
+                middleClick: MiddleClickSynthesizer,
+                onAdjustment: AdjustmentHandler? = nil) {
         self.settings = settings
         self.engine = engine
         self.tapRecognizer = tapRecognizer
@@ -97,10 +94,9 @@ public final class GestureCoordinator: @unchecked Sendable {
         self.displayManager = displayManager
         self.typingSuppression = typingSuppression
         self.modifierMonitor = modifierMonitor
-        self.hud = hud
-        self.mediaKeys = mediaKeys
         self.haptics = haptics
         self.cursor = cursor
+        self.onAdjustment = onAdjustment
         self.middleClick = middleClick
         self.cachedSettings = settings.snapshot
     }
@@ -116,7 +112,6 @@ public final class GestureCoordinator: @unchecked Sendable {
         typingSuppression.suppressionDuration = newSettings.typingSuppression
         haptics.isEnabled = newSettings.hapticsEnabled
         haptics.strength = newSettings.hapticStrength
-        hud.isEnabled = newSettings.hudEnabled
         modifierMonitor.setMode(newSettings.modifierMode)
         displayManager.externalDDCEnabled = newSettings.externalDDCEnabled
 
@@ -168,6 +163,10 @@ public final class GestureCoordinator: @unchecked Sendable {
 
         let output = engine.process(frame)
 
+        // Capture the pointer before the finger has moved enough to activate
+        // a slider. Stationary frames and end stops also keep the hold alive.
+        cursor.update(tracking: engine.tracksEdge(on: frame.deviceID), deviceID: frame.deviceID)
+
         // Lifecycle before actions so the starting value is captured before the
         // first delta is applied.
         for event in output.lifecycle {
@@ -181,7 +180,6 @@ public final class GestureCoordinator: @unchecked Sendable {
 
         if !output.actions.isEmpty {
             apply(actions: output.actions, settings: snapshot)
-            if snapshot.freezeCursor { cursor.heartbeat() }
         }
 
         // Three-finger tap: only when no slider gesture is running.
@@ -202,12 +200,6 @@ public final class GestureCoordinator: @unchecked Sendable {
         var displays: [DisplayTarget] = []
         var startValue = 0.0
         var startedMuted = false
-        /// Media keys act on whatever output device and display macOS considers
-        /// current. That is fine for volume and for the main built-in screen, but
-        /// it cannot address a pinned or external display — so those keep the
-        /// precise direct path and forgo the HUD.
-        var canDelegateToSystem = false
-
 
         switch assignment {
         case .volume:
@@ -218,7 +210,6 @@ public final class GestureCoordinator: @unchecked Sendable {
                 Log.audio.warning("volume gesture ignored: device has no volume control")
                 return
             }
-            canDelegateToSystem = true
 
         case .brightness:
             displays = displayManager.resolveTargets(preference: snapshot.brightnessTarget,
@@ -230,16 +221,9 @@ public final class GestureCoordinator: @unchecked Sendable {
             }
             brightnessController.prepareForGesture(on: displays)
             startValue = brightnessController.brightnessForGestureStart(primary)
-            canDelegateToSystem = displays.count == 1
-                && primary.isMain
-                && primary.capabilities.backend != .ddc
-                && snapshot.pinnedDisplayID == nil
-
         case .none:
             return
         }
-
-        let mechanism = hud.mechanism(canUseMediaKeys: canDelegateToSystem)
 
         active = ActiveGesture(assignment: assignment,
                                edge: edge,
@@ -247,17 +231,9 @@ public final class GestureCoordinator: @unchecked Sendable {
                                value: clamp01(startValue),
                                displays: displays,
                                startedMuted: startedMuted,
-                               hitLimit: false,
-                               hudMechanism: mechanism)
+                               hitLimit: false)
 
         haptics.beginGesture(atValue: clamp01(startValue))
-        if snapshot.freezeCursor { cursor.freeze() }
-        if mechanism == .mediaKeys { mediaKeys.resetAccumulator() }
-
-        // Only the direct-OSD mechanism can show a value without changing it, so
-        // only it gets an opening frame. With media keys the HUD appears with the
-        // first real step, exactly as it does when pressing the keys.
-        if mechanism == .osdInjection { presentHUD(force: true) }
 
         Log.diagnostic(Log.gesture, """
             gesture began: \(assignment.rawValue) on \(edge.rawValue) edge, \
@@ -270,15 +246,12 @@ public final class GestureCoordinator: @unchecked Sendable {
         active = nil
 
         brightnessController.flushPendingWrites()
-        mediaKeys.resetAccumulator()
         haptics.endGesture()
-        cursor.release()
-        hud.gestureDidEnd()
 
         Log.diagnostic(Log.gesture, "gesture ended")
     }
 
-    /// Used when the app is disabled, loses permission, sleeps or the trackpad
+    /// Used when the app is disabled, sleeps or the trackpad
     /// disappears mid-slide.
     public func cancelActiveGesture(reason: String) {
         queue.async { [weak self] in
@@ -290,10 +263,8 @@ public final class GestureCoordinator: @unchecked Sendable {
             }
             self.active = nil
             self.brightnessController.flushPendingWrites()
-            self.mediaKeys.resetAccumulator()
             self.haptics.endGesture()
             self.cursor.forceRelease(reason: reason)
-            self.hud.reset()
         }
     }
 
@@ -306,10 +277,8 @@ public final class GestureCoordinator: @unchecked Sendable {
             self.tapRecognizer.reset()
             self.active = nil
             self.typingSuppression.reset()
-            self.mediaKeys.resetAccumulator()
             self.haptics.endGesture()
             self.cursor.forceRelease(reason: reason)
-            self.hud.reset()
             self.brightnessController.invalidateCaches()
             Log.gesture.info("gesture state reset: \(reason, privacy: .public)")
         }
@@ -334,41 +303,6 @@ public final class GestureCoordinator: @unchecked Sendable {
         }
         guard delta != 0, delta.isFinite else { return }
 
-        // ------------------------------------------------------------------
-        // Media-key path: hand the change to macOS so macOS draws its own HUD.
-        //
-        // Nothing is written directly here — the system performs the change. The
-        // value is then read back rather than predicted, so the haptics and the
-        // end-stop detection stay in step with what actually happened.
-        // ------------------------------------------------------------------
-        if gesture.hudMechanism == .mediaKeys {
-            let axis: MediaKeyController.Axis =
-                gesture.assignment == .volume ? .volume : .brightness
-            let posted = mediaKeys.apply(delta: delta, to: axis)
-            guard posted > 0 else { return }
-
-            let observed = readCurrentValue(for: gesture) ?? gesture.value
-            let previous = gesture.value
-            gesture.value = observed
-
-            if observed == previous {
-                if !gesture.hitLimit {
-                    gesture.hitLimit = true
-                    haptics.hitLimit()
-                }
-            } else {
-                gesture.hitLimit = false
-                haptics.valueChanged(to: observed)
-            }
-            active = gesture
-            lastError = nil
-            return
-        }
-
-        // ------------------------------------------------------------------
-        // Direct path: write the exact value. Precise and continuous. Produces a
-        // HUD only where the private OSD interface still renders (macOS 13–15).
-        // ------------------------------------------------------------------
         let outcome = ValueAdjustment.apply(current: gesture.value, delta: delta)
         let target = outcome.value
 
@@ -379,6 +313,7 @@ public final class GestureCoordinator: @unchecked Sendable {
                 haptics.hitLimit()
             }
             active = gesture
+            notifyAdjustment(gesture, settings: snapshot)
             return
         }
         gesture.hitLimit = false
@@ -394,21 +329,15 @@ public final class GestureCoordinator: @unchecked Sendable {
             return
         }
 
+        if lastError == nil { notifyAdjustment(gesture, settings: snapshot) }
         haptics.valueChanged(to: target)
-        presentHUD(force: false)
     }
 
-    /// Reads back what the system actually settled on. Used by the media-key path,
-    /// where macOS owns the value.
-    private func readCurrentValue(for gesture: ActiveGesture) -> Double? {
-        switch gesture.assignment {
-        case .volume:
-            return try? volumeController.currentVolume()
-        case .brightness:
-            guard let display = gesture.displays.first else { return nil }
-            return try? brightnessController.currentBrightness(for: display)
-        case .none:
-            return nil
+    private func notifyAdjustment(_ gesture: ActiveGesture, settings: AppSettings) {
+        guard settings.effects.style != .off, let onAdjustment else { return }
+        let display = gesture.displays.first?.id
+        DispatchQueue.main.async { [edge = gesture.edge, assignment = gesture.assignment, level = gesture.value] in
+            onAdjustment(edge, assignment, level, display)
         }
     }
 
@@ -448,23 +377,6 @@ public final class GestureCoordinator: @unchecked Sendable {
             lastError = nil
         } else {
             lastError = "Brightness could not be changed on the target display."
-        }
-    }
-
-    // MARK: HUD
-
-    private func presentHUD(force: Bool) {
-        guard let gesture = active else { return }
-        switch gesture.assignment {
-        case .volume:
-            let muted = gesture.value <= MuteCoupling.silenceThreshold
-            hud.showVolume(level: gesture.value, muted: muted, force: force)
-        case .brightness:
-            hud.showBrightness(level: gesture.value,
-                               display: gesture.displays.first?.id,
-                               force: force)
-        case .none:
-            break
         }
     }
 

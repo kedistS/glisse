@@ -41,8 +41,7 @@ extension Double {
         return abs(self - other) <= tolerance
     }
 
-    /// 0...1 mapped onto integer steps, used for haptic tick accounting and
-    /// HUD chiclets.
+    /// 0...1 mapped onto integer steps, used for haptic tick accounting.
     @inlinable
     public func quantized(steps: Int) -> Int {
         guard steps > 0, isFinite else { return 0 }

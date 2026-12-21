@@ -385,9 +385,18 @@ public final class EdgeGestureEngine {
         devices.removeValue(forKey: deviceID)
     }
 
-    /// Ends any in-flight gesture and reports the lifecycle events so callers
-    /// can release cursor freeze and hide the HUD. Used when the app is
-    /// disabled, loses permission or is about to sleep.
+    /// Includes valid candidates so the cursor is held from first contact.
+    /// Keep the hold scoped to the originating device.
+    public func tracksEdge(on deviceID: String) -> Bool {
+        devices[deviceID]?.values.contains { entry in
+            if case .session(let session) = entry {
+                return session.state == .candidate || session.state == .active
+            }
+            return false
+        } ?? false
+    }
+
+    /// Ends any in-flight gesture and reports the lifecycle events.
     public func cancelAll() -> [GestureLifecycle] {
         var events: [GestureLifecycle] = []
         for (deviceID, tracked) in devices {

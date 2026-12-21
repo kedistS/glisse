@@ -12,8 +12,8 @@
 //
 // Language mode: .v5.
 // The Swift 6.4 compiler is used, but strict Swift 6 data-race checking is not
-// enabled for the AppKit/C-interop layers: raw MultitouchSupport callbacks,
-// CGEventTap callbacks and the OSD bridge all cross non-Sendable C boundaries
+// enabled for the AppKit/C-interop layers: raw MultitouchSupport callbacks
+// and CGEventTap callbacks cross non-Sendable C boundaries
 // that cannot be annotated without wrapping every Apple type. Isolation is
 // instead enforced explicitly and narrowly:
 //   * `GestureCoordinator`, `DisplayManager`, `DDCScheduler` are actors.

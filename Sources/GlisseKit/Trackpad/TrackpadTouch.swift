@@ -130,7 +130,7 @@ public enum TrackpadError: LocalizedError, Equatable {
         case .eventTapCreationFailed:
             return "Could not create the touch event tap."
         case .accessibilityRequired:
-            return "Accessibility permission is required for the fallback touch source."
+            return "The fallback touch source is unavailable. Choose Automatic in Settings."
         }
     }
 }
