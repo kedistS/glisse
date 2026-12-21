@@ -39,7 +39,7 @@ final class AboutWindowController: NSObject {
                                 height: lockup.size.height)
         container.addSubview(logoView)
 
-        let version = NSTextField(labelWithString: "Version \(Branding.version)")
+        let version = NSTextField(labelWithString: "Local edition · Version \(Branding.version)")
         version.font = .systemFont(ofSize: 11)
         version.textColor = .secondaryLabelColor
         version.alignment = .center
@@ -50,7 +50,7 @@ final class AboutWindowController: NSObject {
             Slide along the left or right edge of the trackpad to change brightness \
             and volume.
 
-            Personal-use utility. No accounts, no telemetry, no network access.
+            Direct network access is blocked. Settings stay on this Mac.
             """)
         blurb.font = .systemFont(ofSize: 11)
         blurb.textColor = .secondaryLabelColor

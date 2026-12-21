@@ -32,7 +32,7 @@ public enum PermissionError: LocalizedError, Equatable {
     public var errorDescription: String? {
         switch self {
         case .accessibilityNotGranted:
-            return "Accessibility permission has not been granted to Glisse."
+            return "Accessibility permission has not been granted to Glissé Local."
         case .eventTapDenied:
             return "macOS refused to create an event tap. Accessibility permission is required."
         }
@@ -226,7 +226,7 @@ public final class PermissionManager {
 
         Where to find it:
           System Settings ▸ \(settingsPaneName) ▸ Accessibility
-        then add Glisse with + and switch it on.
+        then add Glissé Local with + and switch it on.
         """
     }
 

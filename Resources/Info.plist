@@ -11,14 +11,14 @@
 	  name carries the accent.
 	-->
 	<key>CFBundleExecutable</key>
-	<string>Glisse</string>
+	<string>GlisseLocal</string>
 	<key>CFBundleName</key>
-	<string>Glissé</string>
+	<string>Glissé Local</string>
 	<key>CFBundleDisplayName</key>
-	<string>Glissé</string>
+	<string>Glissé Local</string>
 
 	<key>CFBundleIdentifier</key>
-	<string>xyz.glisse.Glisse</string>
+	<string>local.glisse.Trackpad</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundlePackageType</key>
@@ -43,7 +43,7 @@
 	<false/>
 
 	<key>NSHumanReadableCopyright</key>
-	<string>Glissé. Personal-use utility. No warranty.</string>
+	<string>Based on Glissé © 2026 Helga. MIT license.</string>
 
 	<!--
 	  macOS does not surface a purpose string for the Accessibility (AXAPI)
@@ -51,8 +51,6 @@
 	  and is harmless.
 	-->
 	<key>NSAccessibilityUsageDescription</key>
-	<string>Glissé needs Accessibility access to show the macOS volume and brightness display while you slide, to pause gestures while you type, to keep the pointer still, and to synthesise a middle click for the optional three-finger tap.</string>
-	<key>NSAppleEventsUsageDescription</key>
-	<string>Used only as a last-resort fallback for setting output volume when Core Audio reports the device as unsupported.</string>
+	<string>Glissé Local uses Accessibility access to show the macOS volume and brightness display while you slide, to pause gestures while you type, to keep the pointer still, and to synthesise a middle click for the optional three-finger tap.</string>
 </dict>
 </plist>

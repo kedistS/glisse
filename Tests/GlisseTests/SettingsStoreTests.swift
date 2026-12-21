@@ -39,7 +39,7 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertTrue(settings.hapticsEnabled)
         XCTAssertFalse(settings.threeFingerMiddleClick)
         XCTAssertEqual(settings.modifierMode, .none)
-        XCTAssertTrue(settings.launchAtLogin)
+        XCTAssertFalse(settings.launchAtLogin)
         XCTAssertEqual(settings.edgeWidth, 0.08, accuracy: 1e-12)
         XCTAssertEqual(settings.typingSuppression, 0.7, accuracy: 1e-12)
     }

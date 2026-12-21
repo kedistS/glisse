@@ -30,7 +30,7 @@ let package = Package(
         .macOS(.v13)
     ],
     products: [
-        .executable(name: "Glisse", targets: ["Glisse"]),
+        .executable(name: "GlisseLocal", targets: ["Glisse"]),
         .library(name: "GlisseKit", targets: ["GlisseKit"]),
     ],
     targets: [
@@ -91,6 +91,14 @@ let package = Package(
             swiftSettings: [
                 .swiftLanguageMode(.v5)
             ]
+        ),
+
+        // Pure local checks for Macs with Command Line Tools and no XCTest.
+        .executableTarget(
+            name: "LocalChecks",
+            dependencies: ["GlisseKit", "GlissePrivate"],
+            path: "Checks/Features",
+            swiftSettings: [.swiftLanguageMode(.v5)]
         ),
 
         .testTarget(

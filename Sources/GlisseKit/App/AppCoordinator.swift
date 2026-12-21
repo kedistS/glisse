@@ -391,7 +391,7 @@ public final class AppCoordinator: MenuActionHandling {
         //    Give the HID stack a moment to come back before re-registering.
         if settingsStore.snapshot.isEnabled {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
-                guard let self else { return }
+                guard let self, self.settingsStore.snapshot.isEnabled else { return }
                 self.trackpadManager.restart(reason: "wake")
                 self.prepareHaptics()
                 self.statusItem?.refresh()
@@ -625,8 +625,9 @@ public final class AppCoordinator: MenuActionHandling {
     // MARK: - Diagnostics text
 
     public func diagnosticsText() -> String {
-        var text = "Glisse diagnostics\n"
+        var text = "Glissé Local diagnostics\n"
         text += "=====================\n\n"
+        text += "Direct networking blocked by local process policy\n\n"
         text += "System\n"
         text += "  macOS            : \(ProcessInfo.processInfo.operatingSystemVersionString)\n"
         text += "  bundle           : \(Bundle.main.bundleURL.lastPathComponent)\n"

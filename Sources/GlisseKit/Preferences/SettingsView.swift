@@ -126,7 +126,7 @@ struct SettingsView: View {
     private var generalTab: some View {
         Form {
             Section {
-                Toggle("Enable Glisse", isOn: binding(\.isEnabled))
+                Toggle("Enable Glissé Local", isOn: binding(\.isEnabled))
                 Toggle("Launch at login", isOn: Binding(
                     get: { model.loginState.isEnabled },
                     set: { model.setLaunchAtLogin($0) }))

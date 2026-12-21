@@ -22,6 +22,8 @@ import Foundation
 public enum GlisseMain {
 
     public static func run(arguments: [String]) {
+        // The GUI, login item, probes and every other CLI mode use this entry.
+        GLRequireLocalExecution()
         let flags = Set(arguments.dropFirst())
 
         if flags.contains("--version") || flags.contains("-v") {
@@ -90,7 +92,7 @@ public enum GlisseMain {
         print("""
         \(Branding.displayName) — trackpad edge volume & brightness control
 
-        usage: Glisse [options]
+        usage: GlisseLocal [options]
 
           (no options)   run as a menu-bar app
           --probe        print a one-shot capability report and exit
@@ -101,6 +103,7 @@ public enum GlisseMain {
           --hudtest      try each system-HUD route in turn
           --selftest     exercise the volume, brightness and HUD paths for real,
                          then restore the original values
+          --login-item status|enable|disable
           --version      print the version
           --help         this text
         """)
@@ -319,7 +322,7 @@ public enum GlisseMain {
             print("""
 
                 Cannot test: posting media key events needs Accessibility.
-                Grant it to this binary (or to Glisse.app) and run again.
+                Grant it to this binary (or to Glissé Local.app) and run again.
                 """)
             return
         }
@@ -657,6 +660,7 @@ public enum GlisseMain {
         print("accessibility    : \(AXIsProcessTrusted() ? "granted" : "NOT granted")")
         print("")
 
+        print("Direct networking: blocked by local process policy")
         // Trackpad
         let manager = TrackpadManager()
         manager.setPreference(source)
@@ -716,7 +720,7 @@ public enum GlisseMain {
 
     private static func runDiagnose(source: TouchSourcePreference) {
         print("""
-        Glisse trackpad diagnostic
+        Glissé Local trackpad diagnostic
         =============================
 
         Coordinate contract being verified:

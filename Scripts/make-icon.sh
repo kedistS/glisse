@@ -11,7 +11,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-BIN="$(swift build --show-bin-path)/Glisse"
+BIN="$(swift build --show-bin-path)/GlisseLocal"
 swift build >/dev/null
 
 TMP="$(mktemp -d)"

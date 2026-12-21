@@ -14,6 +14,20 @@ import AppKit
 import Foundation
 
 @MainActor
+private final class LocalDiagnosticsTextView: NSTextView {
+    // Use the same device-only clipboard option for a selected excerpt
+    // as for the Copy button that copies the whole report.
+    override func copy(_ sender: Any?) {
+        let range = selectedRange()
+        guard range.location != NSNotFound, range.length > 0 else { return }
+        let excerpt = (string as NSString).substring(with: range)
+        let pasteboard = NSPasteboard.general
+        pasteboard.prepareForNewContents(with: .currentHostOnly)
+        pasteboard.setString(excerpt, forType: .string)
+    }
+}
+
+@MainActor
 final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
 
     private var window: NSWindow?
@@ -39,7 +53,7 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
 
-        let text = NSTextView(frame: scroll.bounds)
+        let text = LocalDiagnosticsTextView(frame: scroll.bounds)
         text.isEditable = false
         text.isSelectable = true
         text.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
@@ -117,7 +131,7 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
 
     @objc private func copyToClipboard() {
         let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
+        pasteboard.prepareForNewContents(with: .currentHostOnly)
         pasteboard.setString(textView?.string ?? "", forType: .string)
     }
 

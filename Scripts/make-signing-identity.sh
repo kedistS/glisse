@@ -12,7 +12,7 @@
 # until it is granted again.
 #
 # A self-signed certificate fixes it: the requirement becomes
-# `identifier "xyz.glisse.Glisse" and certificate leaf = H"<cert>"`, and a
+# `identifier "local.glisse.Trackpad" and certificate leaf = H"<cert>"`, and a
 # certificate hash does not change when the code does. Grant once, done.
 #
 # This is optional. If you rarely rebuild, just re-granting Accessibility is less
@@ -142,9 +142,9 @@ if security find-identity -p codesigning | grep -q "$NAME"; then
   security find-identity -p codesigning | grep "$NAME"
   echo ""
   echo "Next steps:"
-  echo "  make release"
-  echo "  tccutil reset Accessibility xyz.glisse.Glisse"
-  echo "  open dist/Glisse.app"
+  echo '  make release CODESIGN_IDENTITY="Glisse Local Signing"'
+  echo "  tccutil reset Accessibility local.glisse.Trackpad"
+  echo '  open "dist/Glissé Local.app"'
   echo "  grant Accessibility once — it now survives rebuilds"
 else
   echo "Imported, but codesign cannot see the identity." >&2

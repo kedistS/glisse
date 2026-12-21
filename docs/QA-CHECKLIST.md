@@ -26,7 +26,7 @@ Run first and paste the output:
 ```bash
 make probe
 make test
-dist/Glissé.app/Contents/MacOS/Glisse --selftest
+"dist/Glissé Local.app/Contents/MacOS/GlisseLocal" --selftest
 ```
 
 ---
@@ -292,7 +292,7 @@ Measure with Activity Monitor or `ps -o %cpu,rss -p $(pgrep -x Glissé)`.
 | Check | Expected | Pass |
 | --- | --- | --- |
 | 4+ hours of normal use | No crash, no degradation | ☐ |
-| `log show --predicate 'subsystem == "xyz.glisse.Glisse"' --last 4h` | No repeated errors | ☐ |
+| `log show --predicate 'subsystem == "local.glisse.Trackpad"' --last 4h` | No repeated errors | ☐ |
 | `~/Library/Logs/DiagnosticReports` | No Glissé crash reports | ☐ |
 | Diagnostics window open for 10 minutes | No leak, CPU stays low | ☐ |
 | Rapid enable/disable 20 times | No crash, no stuck state | ☐ |

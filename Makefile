@@ -6,58 +6,31 @@
 # signing. This Makefile assembles that bundle.
 #
 # Common targets:
-#   make            debug build + bundle  -> build/Glisse.app
-#   make release    optimised build       -> dist/Glisse.app
+#   make            debug build + bundle  -> build/Glissé Local.app
+#   make release    optimised build       -> dist/Glissé Local.app
 #   make run        build + launch
 #   make diagnose   run the trackpad diagnostic in the terminal
+#   make check      offline network and gesture checks
 #   make test       unit + fuzz tests
-#   make dmg        dist/Glisse.dmg (after `make release`)
+#   make dmg        dist/Glissé Local.dmg (after `make release`)
 #   make icon       regenerate Resources/AppIcon.icns
 #   make clean
 
 SHELL := /bin/bash
 
 # Executable / SwiftPM product name: ASCII, because it is also the process name.
-APP_NAME      := Glisse
+APP_NAME      := GlisseLocal
 # What the bundle is called on disk and in the UI.
-APP_BUNDLE    := Glissé
-BUNDLE_ID     := xyz.glisse.Glisse
+APP_BUNDLE    := Glissé Local
+BUNDLE_ID     := local.glisse.Trackpad
 CONFIG        ?= debug
 BUILD_DIR     := build
 DIST_DIR      := dist
 RES_DIR       := Resources
 
-# Code signing identity.
-#
-# Ad-hoc ("-") gives the app no stable code identity: the designated requirement
-# is a cdhash, which changes on every rebuild, so macOS treats each build as a
-# different app and the Accessibility grant is silently invalidated.
-#
-# If a local self-signed identity exists (Scripts/make-signing-identity.sh), use
-# it — its certificate hash is stable, so the permission survives rebuilds.
-# An explicit CODESIGN_IDENTITY always wins.
-# Preference order, best first:
-#   1. an Apple Development certificate — real Team ID, stable requirement
-#   2. the local self-signed identity from Scripts/make-signing-identity.sh
-#   3. ad-hoc, which works but loses the Accessibility grant on every rebuild
-#
-# Revoked certificates are skipped: codesign refuses them.
-LOCAL_SIGNING_NAME := Glisse Local Signing
-
-ifeq ($(origin CODESIGN_IDENTITY), undefined)
-  APPLE_DEV_IDENTITY := $(shell security find-identity -v -p codesigning 2>/dev/null \
-      | grep 'Apple Development' | grep -v REVOKED | head -1 \
-      | sed -E 's/.*"(.*)".*/\1/')
-  LOCAL_IDENTITY := $(shell security find-identity -p codesigning 2>/dev/null \
-      | grep -o '$(LOCAL_SIGNING_NAME)' | head -1)
-  ifneq ($(APPLE_DEV_IDENTITY),)
-    CODESIGN_IDENTITY := $(APPLE_DEV_IDENTITY)
-  else ifeq ($(LOCAL_IDENTITY),$(LOCAL_SIGNING_NAME))
-    CODESIGN_IDENTITY := $(LOCAL_SIGNING_NAME)
-  else
-    CODESIGN_IDENTITY := -
-  endif
-endif
+# Ad-hoc signing keeps local builds independent of Keychain identities.
+# Set CODESIGN_IDENTITY explicitly to use a stable certificate across rebuilds.
+CODESIGN_IDENTITY ?= -
 
 SWIFT         := swift
 SWIFT_FLAGS   :=
@@ -83,7 +56,7 @@ release: CONFIG := release
 release: bundle
 
 build:
-	$(SWIFT) build -c $(CONFIG) $(SWIFT_FLAGS)
+	$(SWIFT) build -c $(CONFIG) --product $(APP_NAME) $(SWIFT_FLAGS)
 
 print-bin:
 	@$(SWIFT) build -c $(CONFIG) --show-bin-path
@@ -100,13 +73,12 @@ bundle: build
 	mkdir -p "$$APP/Contents/MacOS" "$$APP/Contents/Resources"; \
 	cp "$$BIN_PATH/$(APP_NAME)" "$$APP/Contents/MacOS/$(APP_NAME)"; \
 	cp "$(RES_DIR)/Info.plist" "$$APP/Contents/Info.plist"; \
-	printf 'APPL????' > "$$APP/Contents/PkgInfo"; \
+	cp LICENSE "$$APP/Contents/Resources/"; \
 	if [ -f "$(RES_DIR)/AppIcon.icns" ]; then cp "$(RES_DIR)/AppIcon.icns" "$$APP/Contents/Resources/AppIcon.icns"; fi; \
 	/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $(BUNDLE_ID)" "$$APP/Contents/Info.plist" >/dev/null; \
 	echo "--> codesign ($(CODESIGN_IDENTITY))"; \
-	codesign --force --deep --options runtime --timestamp=none \
-	         --sign "$(CODESIGN_IDENTITY)" "$$APP" 2>&1 | sed 's/^/    /' || \
-	codesign --force --deep --sign "$(CODESIGN_IDENTITY)" "$$APP" 2>&1 | sed 's/^/    /'; \
+	codesign --force --options runtime --timestamp=none --sign "$(CODESIGN_IDENTITY)" "$$APP"; \
+	codesign --verify --strict --verbose "$$APP"; \
 	echo ""; \
 	echo "Built $$APP"; \
 	du -sh "$$APP" | sed 's/^/    size: /'
@@ -117,7 +89,7 @@ run: bundle
 	pkill -x $(APP_NAME) 2>/dev/null || true; \
 	sleep 0.3; \
 	open "$$OUT_DIR/$(APP_BUNDLE).app"; \
-	echo "Launched. Look for the hand glyph in the menu bar."
+	echo "Launched. Look for the slider icon in the menu bar."
 
 # Terminal diagnostic: prints live normalised trackpad touch frames.
 diagnose: build
@@ -154,6 +126,22 @@ hudtest: build
 	@set -euo pipefail; \
 	BIN_PATH="$$($(SWIFT) build -c $(CONFIG) --show-bin-path)"; \
 	"$$BIN_PATH/$(APP_NAME)" --hudtest
+
+.PHONY: verify check check-features check-network
+verify:
+	codesign --verify --deep --strict --verbose "$(DIST_DIR)/$(APP_BUNDLE).app"
+	"$(DIST_DIR)/$(APP_BUNDLE).app/Contents/MacOS/$(APP_NAME)" --version
+
+check: check-network check-features
+
+check-features:
+	$(SWIFT) run -c release LocalChecks
+
+check-network:
+	@mkdir -p .build/checks
+	/usr/bin/clang -Wall -Wextra -Werror -ISources/GlissePrivate/include \
+	    Checks/NetworkPolicyTest.c Sources/GlissePrivate/GLNetworkPolicy.c -o .build/checks/network-policy
+	.build/checks/network-policy
 
 test:
 	$(SWIFT) test

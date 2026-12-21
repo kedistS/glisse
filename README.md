@@ -1,34 +1,36 @@
-# Glissé
+# Glissé Local
 
-A native macOS menu-bar utility that turns the vertical edges of your trackpad
-into invisible sliders.
+Slide one finger up or down the left edge of your Mac's trackpad to adjust
+brightness, or use the right edge for volume. Start directly at the edge.
+The app lives in the menu bar and processes gestures on your Mac.
 
-Put one finger on the **left** edge and slide up or down to change **screen
-brightness**. Do the same on the **right** edge for **volume**. No clicking, no
-modifier keys, no window. The real macOS volume/brightness HUD appears, and the
-trackpad ticks under your finger as the value moves.
+Glissé Local keeps the Glissé controls and blocks direct network access for
+the app process. Every app and command-line launch applies this restriction
+before starting. If the policy fails to load, the program exits.
 
-### About the name
+## Quick start
 
-*Glissé* — glided. The user-facing name is defined in exactly one place,
-`Sources/GlisseKit/Utilities/Branding.swift`, so renaming again is a one-line
-change.
+With Swift 6 installed, run these commands in the project directory.
 
-The accent is deliberately confined to what a person reads. The executable,
-SwiftPM product, Swift modules and bundle identifier all stay ASCII (`Glisse`,
-`GlisseKit`, `xyz.glisse.Glisse`) because those double as the process name and as
-filesystem paths, where a non-ASCII character is a liability. So:
+```sh
+make check
+make release
+make verify
+open "dist/Glissé Local.app"
+```
 
-| | value |
+Quit any earlier edition first. Look for the slider icon in the menu bar.
+Choose **Permissions…** to enable Accessibility for the optional features
+listed [below](#permissions). Launch at Login is off by default.
+
+| Component | Local edition |
 | --- | --- |
-| Bundle on disk | `Glissé.app` |
-| `CFBundleDisplayName` / `CFBundleName` | `Glissé` |
-| `CFBundleExecutable`, process name, CLI | `Glisse` |
-| Bundle identifier / OSLog subsystem | `xyz.glisse.Glisse` |
+| Bundle | `Glissé Local.app` |
+| Process and executable | `GlisseLocal` |
+| Bundle identifier and preferences | `local.glisse.Trackpad` |
 
-Renaming changed the bundle identifier, and therefore the `UserDefaults` domain.
-`SettingsStore` migrates preferences from the previous domain once, so the rename
-does not silently reset anyone's configuration.
+The local edition starts with fresh preferences. It does not import earlier
+versions' settings or permissions.
 
 ---
 
@@ -43,7 +45,7 @@ does not silently reset anyone's configuration.
 - [Settings](#settings)
 - [Architecture](#architecture)
 - [Private APIs](#private-apis)
-- [Why App Sandbox is disabled](#why-app-sandbox-is-disabled)
+- [Local network policy](#local-network-policy)
 - [External monitors](#external-monitors)
 - [Known limitations](#known-limitations)
 - [Troubleshooting](#troubleshooting)
@@ -61,19 +63,14 @@ does not silently reset anyone's configuration.
 | Relative control | always | Deltas are added to the current value; finger position is never mapped to absolute value |
 | On-screen display | on | Always the **real macOS HUD**, never an imitation. On macOS 26+ that means delegating the change to the system's own media keys (needs Accessibility). |
 | Haptic feedback | on, Medium | Ticks on value progress, not per input frame. Off / Light / Medium / Strong. Driven through `MTActuator`, because the public API is silent for a background app. |
-| Pause while typing | on | 500 ms after each keystroke, new gestures are refused |
+| Pause while typing | on | 700 ms after each keystroke, new gestures are refused |
 | Fine control | off | Same gesture, much smaller change |
 | Swap sides | off | Left ↔ right |
 | Bottom quarter only | off | Gestures may only *start* in the lower quarter of the edge |
 | Freeze pointer | off | Pointer stays where it was while you slide |
 | Three-finger tap = middle click | off | Deliberate tap only; three-finger swipes are left to macOS |
 | Modifier requirement | none | Hold or toggle Control / Option / Command / Shift / Fn |
-| Launch at login | on¹ | via `SMAppService` |
-
-¹ Auto-registration only happens for a copy installed in `/Applications` or
-`~/Applications`. A build running from `build/` will not add itself to your login
-items — that path would break on `make clean`. The menu toggle still works from
-anywhere.
+| Launch at login | off | Enable from the menu using `SMAppService` |
 
 ### The activation rule
 
@@ -105,13 +102,11 @@ it is covered by unit tests.
 
 ## Building
 
-From a fresh checkout:
+In the repository root, choose the build you want.
 
 ```bash
-git clone <this repo> Swipey
-cd Swipey
-make            # debug build  -> build/Glissé.app
-make release    # optimised    -> dist/Glissé.app
+make            # debug build  -> build/Glissé Local.app
+make release    # optimised    -> dist/Glissé Local.app
 ```
 
 `make` compiles the SwiftPM package and assembles a real `.app` bundle
@@ -123,11 +118,13 @@ Other targets:
 
 ```bash
 make run        # build, then launch
+make check      # local policy and simulated gesture checks (no Xcode needed)
+make verify     # check the release signature and start the version command
 make test       # unit + fuzz tests (needs Xcode for XCTest)
 make probe      # capability report
 make diagnose   # live trackpad coordinates
 make icon       # regenerate Resources/AppIcon.icns from code
-make dmg        # dist/Glissé.dmg (run `make release` first)
+make dmg        # dist/Glissé Local.dmg (run `make release` first)
 make clean
 ```
 
@@ -152,60 +149,21 @@ project file would be one more thing to keep in sync.
 
 ### Signing
 
-Debug and release builds are **ad-hoc signed** (`codesign --sign -`) by default.
-That is enough for local use. To sign with a Developer ID:
-
-```bash
-CODESIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" make release
-xcrun notarytool submit dist/Glissé.dmg --apple-id … --team-id … --password … --wait
-xcrun stapler staple dist/Glissé.app
-```
-
-No certificates, profiles or credentials are stored in this repository, and
-`.gitignore` excludes `*.p12`, `*.cer` and `*.provisionprofile`.
-
-### Gatekeeper, for unsigned builds
-
-An ad-hoc signed app you built yourself runs without complaint on the machine
-that built it, because a locally built app is never quarantined. Anywhere else —
-a downloaded DMG, a Homebrew install, a copy handed to a friend — Gatekeeper
-blocks the first launch, because the release is ad-hoc signed and not notarised:
-
-```text
-"Glissé" was blocked to protect your Mac.
-```
-
-**On macOS 15 (Sequoia) and later, Control-clicking the app and choosing Open no
-longer bypasses this.** Apple removed that path. There are two ways through:
-
-1. Open the app once and dismiss the warning, then go to **System Settings →
-   Privacy & Security**, scroll to **Security**, and click **Open Anyway** next
-   to the Glissé entry. Authenticate, then open the app again.
-2. Or clear the quarantine attribute directly:
-
-   ```bash
-   xattr -dr com.apple.quarantine "/Applications/Glissé.app"
-   ```
-
-Both are the user consciously choosing to trust an unnotarised binary. The only
-way to remove the prompt entirely is notarisation, which needs a paid Apple
-Developer account — see [Signing](#signing).
+By default, the Makefile signs the app locally without looking up certificates
+in the keychain. A new build can require a new Accessibility grant. If you
+already have a stable identity you can choose it explicitly with
+`make release CODESIGN_IDENTITY="Your signing identity"`.
 
 ---
 
 ## Installing
 
-```bash
-make release
-cp -R dist/Glissé.app /Applications/
-open /Applications/Glissé.app
-```
+Build with `make release`. Move `dist/Glissé Local.app` to Applications and
+open it from there before granting permissions or enabling Launch at Login.
 
-A slider glyph appears in the menu bar. That is the whole interface.
-
-To uninstall: quit from the menu, turn off Launch at Login first (or run
-`/Applications/Glissé.app/Contents/MacOS/Glisse --login-item disable`),
-then delete the app and, if you want, `defaults delete xyz.glisse.Glisse`.
+To uninstall, turn off Launch at Login, quit the app and remove the bundle.
+Revoke any Accessibility grant in System Settings. To discard the settings
+as well, use `defaults delete local.glisse.Trackpad`.
 
 ---
 
@@ -236,14 +194,11 @@ it. What needs the permission:
 Both taps are created with `.listenOnly`, so they physically cannot swallow or
 alter a keystroke.
 
-Glissé asks once. If you decline, it will not ask again — use
-**Permissions…** in the menu when you change your mind. The permission state is
-watched only while a request is outstanding (1 Hz, torn down as soon as it
-flips), so features light up without restarting the app, and nothing polls in
-steady state.
-
-No other permission is used. No camera, no microphone, no files, no network. The
-app makes no outbound connections of any kind.
+Open **Permissions…** from the menu to request access. Only grant it if you
+trust the code. The keyboard listener uses timing and modifier state. It
+does not extract typed characters. The diagnostic report includes key counts,
+device and touch information. Its Copy button and selected-text copy use
+the [current-device clipboard option](https://developer.apple.com/documentation/appkit/nspasteboard/contentsoptions/currenthostonly).
 
 ---
 
@@ -252,12 +207,13 @@ app makes no outbound connections of any kind.
 These exist because a background utility is otherwise hard to verify.
 
 ```bash
-Glisse --probe        # which frameworks resolved, devices, displays, audio, HUD
-Glisse --selftest     # actually changes volume/brightness/HUD, then restores
-Glisse --diagnose     # live normalised touch coordinates
-Glisse --haptictest   # fire every actuation pattern in turn, labelled
-Glisse --hudtest      # probe both OSD routes, then drive the real HUD via media keys
-Glisse --login-item status|enable|disable
+cd "dist/Glissé Local.app/Contents/MacOS"
+./GlisseLocal --probe        # which frameworks resolved, devices, displays, audio, HUD
+./GlisseLocal --selftest     # actually changes volume/brightness/HUD, then restores
+./GlisseLocal --diagnose     # live normalised touch coordinates
+./GlisseLocal --haptictest   # fire every actuation pattern in turn, labelled
+./GlisseLocal --hudtest      # probe both OSD routes, then drive the real HUD via media keys
+./GlisseLocal --login-item status  # also accepts enable or disable
 ```
 
 `--diagnose` is the one to use if a gesture feels wrong. It prints, per contact,
@@ -477,20 +433,27 @@ is reopened.
 
 ---
 
-## Why App Sandbox is disabled
+## Local network policy
 
-There is no entitlement that permits any of the following, and all of it is
-required:
+[GlisseMain.swift](Sources/GlisseKit/App/GlisseMain.swift) calls
+[GLRequireLocalExecution](Sources/GlissePrivate/GLNetworkPolicy.c) before
+choosing a mode. The policy applies to this process, including launches at
+login. It leaves the system firewall and other apps unchanged. On failure,
+the process exits with status 78.
 
-- reading raw multitouch contacts from the device,
-- setting the backlight through `DisplayServices`,
-- opening a display's I2C channel for DDC/CI,
-- creating a `CGEventTap`.
+Apple documents [Accessibility restrictions in App Sandbox](https://developer.apple.com/documentation/security/protecting-user-data-with-app-sandbox).
+To retain the system overlay, typing detection, modifier toggles and middle
+click, Glissé Local uses a narrower process policy. The underlying
+`sandbox_init` interface is deprecated. A future macOS release could
+prevent the app from starting. This policy limits direct networking only.
+It does not isolate file access or control other apps, system services,
+folder syncing or device backups.
 
-The app is sandbox-free but otherwise minimal: **no** root, **no** setuid helper,
-**no** daemon, **no** launch agent beyond the `SMAppService` login item, **no**
-kernel extension, **no** system extension, **no** privileged helper. It is one
-user-space process. It is not App Store distributable, and is not meant to be.
+Run `make check-network` to test the same policy against IPv4 and IPv6
+loopback addresses. The checks require permission errors for TCP and UDP
+binding and outbound operations. They contact no external host. Run
+`make check-features` for simulated gesture and settings checks. Neither
+check changes volume, brightness or system input.
 
 ---
 
@@ -590,12 +553,11 @@ Now the gaps:
 
 ## Troubleshooting
 
-**macOS says Glissé "was blocked to protect your Mac" and will not open.**
-Expected on any Mac that did not build it: the release is ad-hoc signed and not
-notarised. Open **System Settings → Privacy & Security**, scroll to **Security**,
-click **Open Anyway** beside the Glissé entry, authenticate, then open the app
-again. Or run `xattr -dr com.apple.quarantine "/Applications/Glissé.app"`.
-Control-clicking the app and choosing **Open** stopped working in macOS 15.
+**Glissé Local exits immediately.**
+Run `make verify` after `make release`. An exit status of 78 means the
+network policy could not be applied. Use a normal macOS Terminal session
+to run `make check-network`. A process already running under another sandbox
+may be unable to apply this restriction.
 
 **Sliding works, but no brightness/volume HUD appears.**
 Expected on macOS 26 and later without Accessibility. Glissé draws no HUD of its
@@ -608,13 +570,13 @@ Accessibility**), and the HUD appears without restarting the app. Also check
 **macOS On-Screen Display** is ticked in the menu. Confirm the route with:
 
 ```bash
-/Applications/Glissé.app/Contents/MacOS/Glisse --hudtest
+"/Applications/Glissé Local.app/Contents/MacOS/GlisseLocal" --hudtest
 ```
 
 If the Accessibility toggle refuses to stick, reset the entry and grant it again:
 
 ```bash
-tccutil reset Accessibility xyz.glisse.Glisse
+tccutil reset Accessibility local.glisse.Trackpad
 ```
 
 **Nothing happens when I slide.**
@@ -668,12 +630,13 @@ glisse/
 ├── Package.swift                 SwiftPM manifest (macOS 13+)
 ├── Makefile                      build, bundle, sign, dmg, icon
 ├── README.md
+├── Checks/                       network policy and simulated feature tests
 ├── Resources/
 │   ├── Info.plist                LSUIElement, bundle id, usage strings
 │   └── AppIcon.icns              generated from LogoArtwork.swift
 ├── Scripts/
 │   ├── build.sh                  filters SwiftPM's very verbose failures
-│   ├── make-icon.sh              wraps `Glisse --export-icon` + iconutil
+│   ├── make-icon.sh              wraps `GlisseLocal --export-icon` + iconutil
 │   └── make-signing-identity.sh  optional stable local signing identity
 ├── docs/
 │   └── QA-CHECKLIST.md           manual hardware test sheet
@@ -686,6 +649,7 @@ glisse/
 │   │   ├── GLBrightnessBridge.h  DisplayServices + CoreDisplay + IODisplay
 │   │   ├── GLOSDBridge.h         system HUD: OSDUIHelper + OSDManager routes
 │   │   └── GLDDCBridge.h         IOAVService / IOI2C transport
+│   ├── GLNetworkPolicy.c         blocks direct networking on startup
 │   ├── GLMultitouchBridge.m      dlsym, layout validation, frame conversion
 │   ├── GLHapticActuator.m
 │   ├── GLBrightnessBridge.m
@@ -773,21 +737,12 @@ glisse/
 None. Apple frameworks only: AppKit, SwiftUI (settings window only), CoreGraphics,
 CoreAudio, AudioToolbox, IOKit, ApplicationServices, ServiceManagement, OSLog.
 
-No analytics, no telemetry, no accounts, no licensing, no network code, no
-in-app purchase, and no update checker.
-
-## Licensing note
-
-This is an independent implementation. It shares a *category* with other
-trackpad-slider utilities but contains no third-party source, binaries, artwork
-or branding. The DDC/CI framing follows the published VESA MCCS specification.
-The logo is generated from `Sources/GlisseKit/Utilities/LogoArtwork.swift`.
+The app has no remote package dependencies, telemetry, accounts or updater.
+The network test harness is a separate executable.
 
 ## License
 
 MIT. See [LICENSE](LICENSE).
 
-The permission model is worth stating plainly alongside that: Glissé needs
-Accessibility, and it reaches private frameworks to do what it does. The licence
-grants you the right to read every line before you give it those permissions,
-which is the point of shipping it this way rather than as a binary.
+Glissé Local is based on Glissé by Helga. The original MIT copyright notice
+is included with the source and the built app.

@@ -23,15 +23,9 @@ public final class SettingsStore: @unchecked Sendable {
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        let hadOwnData = defaults.data(forKey: Self.storageKey) != nil
         let loaded = Self.load(from: defaults)
         self._settings = loaded
         Log.diagnosticsEnabled = loaded.diagnosticLogging
-        // Take ownership of migrated values straight away, so the legacy domain is
-        // consulted exactly once.
-        if !hadOwnData, loaded != .default {
-            persist(loaded)
-        }
     }
 
     // MARK: Read
@@ -80,7 +74,7 @@ public final class SettingsStore: @unchecked Sendable {
     }
 
     private static func load(from defaults: UserDefaults) -> AppSettings {
-        guard let data = defaults.data(forKey: storageKey) ?? migratedLegacyData() else {
+        guard let data = defaults.data(forKey: storageKey) else {
             return .default
         }
         do {
@@ -99,19 +93,6 @@ public final class SettingsStore: @unchecked Sendable {
 
     /// Reads preferences left behind by the app's previous bundle identifier.
     ///
-    /// Renaming the app changes the identifier, and therefore the `UserDefaults`
-    /// domain, which would silently reset every preference. This picks the old
-    /// domain up once; from then on the new domain has data of its own and this is
-    /// never consulted again.
-    private static func migratedLegacyData() -> Data? {
-        guard let legacy = UserDefaults(suiteName: Branding.legacyDefaultsDomain),
-              let data = legacy.data(forKey: storageKey) else {
-            return nil
-        }
-        Log.settings.info("migrating settings from \(Branding.legacyDefaultsDomain, privacy: .public)")
-        return data
-    }
-
     /// Merges stored values over the defaults key by key. Lets a settings file
     /// written by an older build survive adding a new preference.
     private static func lenientDecode(_ data: Data) -> AppSettings? {

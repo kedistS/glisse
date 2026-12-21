@@ -49,6 +49,8 @@ public final class MenuBuilder {
 
         // ---- Header -------------------------------------------------------
         let header = NSMenuItem(title: Branding.displayName, action: nil, keyEquivalent: "")
+        header.image = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: "Direct network access blocked")
+        header.toolTip = "Direct network access is blocked for this process."
         header.isEnabled = false
         menu.addItem(header)
 

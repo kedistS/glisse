@@ -243,7 +243,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
 
         touchSource: .automatic,
         diagnosticLogging: false,
-        launchAtLogin: true
+        launchAtLogin: false
     )
 
     // MARK: Validation
