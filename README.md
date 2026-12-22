@@ -10,16 +10,18 @@ before starting. If the policy fails to load, the program exits.
 
 ## Quick start
 
-With Swift 6 installed, run these commands in the project directory.
+Open Terminal in the downloaded project folder and run
 
 ```sh
-make check
-make release
-make verify
-open "dist/Glissé Local.app"
+make run
 ```
 
-Quit any earlier edition first. Look for the slider icon in the menu bar.
+Glissé builds locally, installs in `~/Applications` on a new Mac and opens
+in the menu bar. If you need Swift 6 and Make, install Apple's Command Line
+Tools with `xcode-select --install` first.
+
+Look for the sliders icon. Click **Done** in the first-launch guide to
+start with brightness and volume, or set up optional features there.
 The app holds the pointer while you slide. The edge light reaches the bottom at
 0% and the top at 100%. Open **Settings → Effects** for colors and previews.
 Launch at Login is off by default.
@@ -120,9 +122,9 @@ make release    # optimised    -> dist/Glissé Local.app
 Other targets:
 
 ```bash
-make run        # build, then launch
+make run        # install or update the release build and open it
 make check      # local policy and simulated gesture checks (no Xcode needed)
-make verify     # check the release signature and start the version command
+make verify     # check the bundle in dist/ after `make release`
 make test       # unit + fuzz tests (needs Xcode for XCTest)
 make probe      # capability report
 make diagnose   # live trackpad coordinates
@@ -167,8 +169,16 @@ identity for builds you trust. Debug builds use temporary signatures.
 
 ## Installing
 
-Build with `make release`. Move `dist/Glissé Local.app` to Applications and
-open it there before enabling Launch at Login.
+Use `make run` again to update. It checks the new signature and starts
+the executable before replacing the current app. If the new app fails to
+launch, the installer restores the previous copy. Your preferences stay
+in place. An unchanged, verified build can reopen without signing again.
+
+The installer reuses a running Glissé Local installation or looks for one
+in your Applications folders and registered apps. An old build from this
+checkout's `build/` or `dist/` moves to Trash after the installed copy
+starts. You can run `make clean` without removing a normal installation.
+For a separate bundle to distribute, use `make release`.
 
 People installing a finished app do not need the signing key or build tools.
 Keep the signing identity and bundle identifier consistent across releases.
@@ -216,7 +226,7 @@ the [current-device clipboard option](https://developer.apple.com/documentation/
 
 ## Terminal modes
 
-These exist because a background utility is otherwise hard to verify.
+The following examples use the separate bundle produced by `make release`.
 
 ```bash
 cd "dist/Glissé Local.app/Contents/MacOS"
@@ -661,6 +671,7 @@ glisse/
 │   ├── Info.plist                LSUIElement, bundle id, usage strings
 │   └── AppIcon.icns              generated from LogoArtwork.swift
 ├── Scripts/
+│   ├── run.swift                 installs, verifies and opens the local app
 │   ├── build.sh                  filters SwiftPM's very verbose failures
 │   ├── make-icon.sh              wraps `GlisseLocal --export-icon` + iconutil
 │   └── make-signing-identity.sh  optional stable local signing identity

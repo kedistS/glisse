@@ -8,7 +8,7 @@
 # Common targets:
 #   make            debug build + bundle  -> build/Glissé Local.app
 #   make release    optimised build       -> dist/Glissé Local.app
-#   make run        build + launch
+#   make run        install or update locally, then launch
 #   make diagnose   run the trackpad diagnostic in the terminal
 #   make check      offline network and gesture checks
 #   make test       unit + fuzz tests
@@ -17,6 +17,10 @@
 #   make clean
 
 SHELL := /bin/bash
+
+# Keep SwiftPM's database off synced or backed-up project folders. Each
+# checkout gets its own disposable cache in the current user's temp directory.
+LOCAL_CACHE = $(shell /usr/bin/getconf DARWIN_USER_TEMP_DIR)glisse-$(shell pwd -P | /usr/bin/cksum | /usr/bin/cut -d' ' -f1)
 
 # Executable / SwiftPM product name: ASCII, because it is also the process name.
 APP_NAME      := GlisseLocal
@@ -35,7 +39,7 @@ define resolve_identity
 identity="$(CODESIGN_IDENTITY)"; \
 if [ "$$identity" = auto ]; then \
     identity=-; \
-    if [ "$(CONFIG)" = release ]; then \
+    if [ "$(CONFIG)" = release ] && [ -f "$$HOME/Library/Keychains/login.keychain-db" ]; then \
         identities="$$(/usr/bin/security find-identity -p codesigning "$$HOME/Library/Keychains/login.keychain-db")"; \
         identity="$$(printf '%s\n' "$$identities" | /usr/bin/awk '/"Glisse Local Signing"/ && length($$2)==40 { if (key && key != $$2) exit 1; key=$$2 } END { print key ? key : "-" }')" \
             || { echo "Multiple Glisse signing keys. Specify CODESIGN_IDENTITY." >&2; exit 1; }; \
@@ -95,13 +99,13 @@ bundle: build
 	echo "Built $$APP"; \
 	du -sh "$$APP" | sed 's/^/    size: /'
 
-run: bundle
+run: CONFIG := release
+run:
+	$(SWIFT) build --scratch-path "$(LOCAL_CACHE)" -c $(CONFIG) --product $(APP_NAME) $(SWIFT_FLAGS)
 	@set -euo pipefail; \
-	if [ "$(CONFIG)" = "release" ]; then OUT_DIR="$(DIST_DIR)"; else OUT_DIR="$(BUILD_DIR)"; fi; \
-	pkill -x $(APP_NAME) 2>/dev/null || true; \
-	sleep 0.3; \
-	open "$$OUT_DIR/$(APP_BUNDLE).app"; \
-	echo "Launched. Look for the slider icon in the menu bar."
+	$(resolve_identity); \
+	BIN_PATH="$$($(SWIFT) build --scratch-path "$(LOCAL_CACHE)" -c $(CONFIG) --show-bin-path)"; \
+	$(SWIFT) Scripts/run.swift "$$BIN_PATH/$(APP_NAME)" "$$identity"
 
 # Terminal diagnostic: prints live normalised trackpad touch frames.
 diagnose: build
@@ -141,7 +145,7 @@ verify:
 check: check-network check-features
 
 check-features:
-	$(SWIFT) run -c release LocalChecks
+	$(SWIFT) run --scratch-path "$(LOCAL_CACHE)" -c release LocalChecks
 
 check-network:
 	@mkdir -p .build/checks
