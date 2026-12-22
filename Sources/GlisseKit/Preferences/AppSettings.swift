@@ -139,6 +139,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     // the resolved assignment.
     public var leftEdgeAction: EdgeAssignment
     public var rightEdgeAction: EdgeAssignment
+    public var topPlaybackEnabled = true
+    public var bottomPlaybackEnabled = true
     public var swapSides: Bool
 
     // Gesture shaping

@@ -1,44 +1,13 @@
 #!/bin/bash
-#
-# Creates a self-signed code-signing identity so Glisse keeps its Accessibility
-# permission across rebuilds.
-#
-# The problem this solves
-# ----------------------
-# Ad-hoc signing (`codesign --sign -`) gives the app no stable identity: its
-# designated requirement is a cdhash, which changes every time the binary is
-# rebuilt. macOS keys the Accessibility grant to that requirement, so every
-# `make release` silently invalidates the permission and the app looks broken
-# until it is granted again.
-#
-# A self-signed certificate fixes it: the requirement becomes
-# `identifier "local.glisse.Trackpad" and certificate leaf = H"<cert>"`, and a
-# certificate hash does not change when the code does. Grant once, done.
-#
-# This is optional. If you rarely rebuild, just re-granting Accessibility is less
-# hassle than setting this up.
-#
-# What it touches
-# ---------------
-#  * adds ONE certificate + private key to your login keychain
-#  * marks that ONE certificate as trusted for code signing, in YOUR user trust
-#    settings (not the system domain, so no sudo)
-#
-# macOS will ask for your password for the trust step. Nothing else is trusted and
-# no system setting changes. Remove it at any time with:
-#
-#     Scripts/make-signing-identity.sh --remove
-#
-# Two macOS-specific details this script exists to get right:
-#
-#  1. `security import` rejects a PKCS#12 with an empty password
-#     ("MAC verification failed"). A real password is required.
-#  2. OpenSSL 3 writes PKCS#12 using AES-256-CBC/PBKDF2, which macOS's Security
-#     framework cannot read — also surfacing as "MAC verification failed". The
-#     `-legacy` flag is required. (Homebrew ships OpenSSL 3; /usr/bin/openssl may
-#     be LibreSSL, which does not accept -legacy, so both are handled.)
+# Optional, one-time setup for signing local releases across rebuilds.
+# Adds one self-signed, non-CA certificate and non-exportable private key
+# to the login keychain. Only codesign is added to this key’s access list.
+# No trust, privacy, or other key settings are changed. macOS may ask you
+# to approve this key’s first use. Run with --remove to delete this identity.
 
 set -euo pipefail
+umask 077
+export PATH=/usr/bin:/bin
 cd "$(dirname "$0")/.."
 
 NAME="Glisse Local Signing"
@@ -60,12 +29,17 @@ fi
 
 # ---------------------------------------------------------------- already there
 
-if security find-identity -p codesigning | grep -q "$NAME"; then
+if security find-identity -p codesigning "$KEYCHAIN" | grep -Fq "\"$NAME\""; then
   echo "Identity already present:"
   security find-identity -p codesigning | grep "$NAME"
   echo ""
   echo "Run 'make release' and it will be used automatically."
   exit 0
+fi
+
+if security find-certificate -c "$NAME" "$KEYCHAIN" >/dev/null 2>&1; then
+  echo "A Glisse certificate already exists without a usable identity. Check Keychain Access." >&2
+  exit 1
 fi
 
 WORK="$(mktemp -d)"
@@ -91,63 +65,25 @@ extendedKeyUsage       = critical,codeSigning
 subjectKeyIdentifier   = hash
 CNF
 
-openssl req -x509 -newkey rsa:2048 -sha256 -days 3650 -nodes \
+# Keep the private key encrypted even inside the private temporary directory.
+export P12_PASSWORD="$(openssl rand -hex 32)"
+openssl req -x509 -newkey rsa:2048 -sha256 -days 3650 \
   -keyout "$WORK/key.pem" -out "$WORK/cert.pem" \
-  -config "$WORK/openssl.cnf" 2>/dev/null
+  -passout env:P12_PASSWORD -config "$WORK/openssl.cnf" 2>/dev/null
 
-# A non-empty password is mandatory (see note 1 above).
-P12_PASSWORD="glisse-$RANDOM$RANDOM"
-
-# Prefer the legacy PKCS#12 encoding; fall back for LibreSSL, which produces a
-# compatible file by default and does not understand -legacy.
-if ! openssl pkcs12 -export -legacy \
-        -inkey "$WORK/key.pem" -in "$WORK/cert.pem" \
-        -out "$WORK/identity.p12" -passout "pass:$P12_PASSWORD" \
-        -name "$NAME" 2>/dev/null; then
-  echo "    (-legacy unsupported, using the default encoding)"
-  openssl pkcs12 -export \
-    -inkey "$WORK/key.pem" -in "$WORK/cert.pem" \
-    -out "$WORK/identity.p12" -passout "pass:$P12_PASSWORD" \
-    -name "$NAME" 2>/dev/null
-fi
-
-# ---------------------------------------------------------------- import
+# Use the system LibreSSL PKCS#12 format supported by the macOS keychain.
+openssl pkcs12 -export -inkey "$WORK/key.pem" -in "$WORK/cert.pem" \
+  -out "$WORK/identity.p12" -passin env:P12_PASSWORD -passout env:P12_PASSWORD \
+  -name "$NAME"
 
 echo "--> importing into the login keychain"
-security import "$WORK/identity.p12" \
-  -k "$KEYCHAIN" \
-  -P "$P12_PASSWORD" \
-  -T /usr/bin/codesign \
-  -T /usr/bin/security \
-  >/dev/null
+security import "$WORK/identity.p12" -k "$KEYCHAIN" -x \
+  -P "$P12_PASSWORD" -T /usr/bin/codesign >/dev/null
+unset P12_PASSWORD
 
-# Let codesign use the private key without a prompt on every build.
-security set-key-partition-list \
-  -S apple-tool:,apple:,codesign: -s -k "" "$KEYCHAIN" >/dev/null 2>&1 || true
-
-# ---------------------------------------------------------------- note on trust
-#
-# No `security add-trusted-cert` step. It is not needed: verified on macOS 27
-# that `codesign --sign "<name>"` accepts a self-signed code-signing certificate
-# with no trust settings at all. `security find-identity -v` will not *list* it
-# (that filters on trust), which is why `-v` is omitted when checking below.
-#
-# Skipping it also avoids the GUI authorisation prompt that step required.
-
-# ---------------------------------------------------------------- verify
-
-echo ""
-if security find-identity -p codesigning | grep -q "$NAME"; then
-  echo "Created signing identity:"
-  security find-identity -p codesigning | grep "$NAME"
-  echo ""
-  echo "Next steps:"
-  echo '  make release CODESIGN_IDENTITY="Glisse Local Signing"'
-  echo "  tccutil reset Accessibility local.glisse.Trackpad"
-  echo '  open "dist/Glissé Local.app"'
-  echo "  grant Accessibility once — it now survives rebuilds"
+if security find-identity -p codesigning "$KEYCHAIN" | grep -Fq "\"$NAME\""; then
+  echo "Created $NAME. Run make release and approve the new build in System Settings for PiP."
 else
-  echo "Imported, but codesign cannot see the identity." >&2
-  echo "Check Keychain Access for '$NAME', or run '$0 --remove' to undo." >&2
+  echo "Check that $NAME is available in Keychain Access before rebuilding." >&2
   exit 1
 fi

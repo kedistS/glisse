@@ -43,6 +43,8 @@ versions' settings or permissions.
 - [Installing](#installing)
 - [Permissions](#permissions)
 - [Terminal modes](#terminal-modes)
+- [Top edge playback](#top-edge-playback)
+- [Bottom edge playback](#bottom-edge-playback)
 - [Settings](#settings)
 - [Architecture](#architecture)
 - [Private APIs](#private-apis)
@@ -62,6 +64,8 @@ versions' settings or permissions.
 | Left edge → brightness | on | Real backlight, not a gamma trick or an overlay |
 | Right edge → volume | on | Follows the current output device |
 | Relative control | always | Deltas are added to the current value; finger position is never mapped to absolute value |
+| Top edge playback | on | Swipe for the previous or next item. Tap the center for Picture in Picture when available. |
+| Bottom edge playback | on | Swipe to jump 10 seconds, then hold to skip faster. Tap once to play or pause. |
 | Edge effects | Glow | Choose Glow, Ripple, Sparks or Off, with independent brightness and volume colors. |
 | Haptic feedback | on, Medium | Ticks on value progress, not per input frame. Off / Light / Medium / Strong. Driven through `MTActuator`, because the public API is silent for a background app. |
 | Pause while typing | off | Available when keyboard monitoring is already authorized |
@@ -73,7 +77,7 @@ versions' settings or permissions.
 | Modifier requirement | none | Hold or toggle Control / Option / Command / Shift / Fn |
 | Launch at login | off | Enable from the menu using `SMAppService` |
 
-### The activation rule
+### Side slider activation
 
 Being *near* an edge is not enough. A gesture only starts when the finger:
 
@@ -111,7 +115,7 @@ make release    # optimised    -> dist/Glissé Local.app
 ```
 
 `make` compiles the SwiftPM package and assembles a real `.app` bundle
-(`LSUIElement`, `Info.plist`, icon, ad-hoc code signature). Launch at Login requires the bundle.
+(`LSUIElement`, `Info.plist`, icon, local code signature). Launch at Login requires the bundle.
 
 Other targets:
 
@@ -148,9 +152,16 @@ project file would be one more thing to keep in sync.
 
 ### Signing
 
-By default, the Makefile signs the app locally without looking up certificates
-in the keychain. If you already have a stable identity you can choose it explicitly with
-`make release CODESIGN_IDENTITY="Your signing identity"`.
+Release builds reuse the **Glisse Local Signing** identity in your login
+Keychain when available. Without that identity, builds use a temporary
+signature that can invalidate PiP access when the code changes. Changing
+signing identities can require you to approve the new app once. To select
+a different identity, run `make release CODESIGN_IDENTITY="Your signing identity"`.
+
+To create a local identity explicitly, run `make signing-identity` once.
+This adds a self-signed certificate and a non-exportable private key
+to your login Keychain without changing trust settings. Only use that
+identity for builds you trust. Debug builds use temporary signatures.
 
 ---
 
@@ -159,21 +170,42 @@ in the keychain. If you already have a stable identity you can choose it explici
 Build with `make release`. Move `dist/Glissé Local.app` to Applications and
 open it there before enabling Launch at Login.
 
+People installing a finished app do not need the signing key or build tools.
+Keep the signing identity and bundle identifier consistent across releases.
+A local self-signed build can be blocked on another Mac. For normal
+distribution outside the Mac App Store, use [Developer ID signing and
+notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution).
+Signing an app never grants it the recipient’s privacy permissions.
+
 To uninstall, turn off Launch at Login, quit the app and remove the bundle.
-Revoke any Accessibility grant in System Settings. To discard the settings
+Revoke optional permissions in System Settings. To discard the settings
 as well, use `defaults delete local.glisse.Trackpad`.
 
 ---
 
 ## Permissions
 
-Glissé Local adjusts the hardware directly. Edge sliding, haptics, pointer
-hold and the colored lights work without Accessibility. The app does not
-request input access, open privacy settings or poll for changes.
+When you open the app for the first time, the Permissions guide explains
+each optional feature. Choose **Set Up** beside a feature or click **Done**
+to skip setup. Closing the window also dismisses it. Glissé remembers
+that it showed the guide for your Mac account. Relaunching, updating,
+resetting gesture settings or declining access does not reopen it.
+To review access later, select **Permissions…** from the Glissé menu.
 
-The menu only offers typing detection, modifier toggles and three-finger
-middle click when the necessary access is already available. These features
-default to off. Holding a modifier still works without a keyboard listener.
+Volume, brightness, haptics, pointer hold, the colored lights and basic
+playback gestures work without granting access on the default touch source.
+Glissé never collects a password. macOS may require separate confirmations
+for different changes. **Show App in Finder** locates the running copy.
+
+| Optional feature | How to set it up |
+| --- | --- |
+| Picture in Picture | In **Privacy & Security → System & App Protection Override** on macOS 27.3 or later, add Glissé Local with **+**. Click **Choose Apps** and select the players you trust. [Choose At Any Time for each player](https://support.apple.com/en-us/149699) to avoid repeated requests. Older systems use **Accessibility**. |
+| Pause while typing and toggle modifiers | In [Input Monitoring](https://support.apple.com/guide/mac-help/mchl4cedafb6/mac), add and enable Glissé Local. Enable the feature in **Settings → Gestures**. Holding a modifier works without monitoring. The optional AppKit touch source also needs permission to listen for input. |
+| Three-finger middle click | Sending mouse clicks may require control of your entire Mac. Review **System & App Protection Override** or **Accessibility** before allowing this, then enable the gesture in **Settings → Gestures**. This broader access is unnecessary for PiP alone. |
+| Launch at login | Click **Enable** in the guide or use the menu toggle. If macOS asks for approval, open **General → Login Items**. Glissé leaves pending or declined requests alone. |
+
+Return to the guide to refresh its status or click **Refresh**. Settings
+and permission checks stay local. No permissions transfer between users.
 
 When enabled, the keyboard listener uses timing and modifier state. It does
 not extract typed characters. Diagnostics can include key counts and device
@@ -203,15 +235,104 @@ check.
 
 ---
 
+### Top edge playback
+
+Use one finger in the top 9.5% of the trackpad.
+
+| Gesture | Request | Lavender light |
+| --- | --- | --- |
+| Swipe left anywhere | Previous item | Top left |
+| Tap the middle third once | Enter Picture in Picture | Top center |
+| Swipe right anywhere | Next item | Top right |
+
+A swipe changes one item, even if you keep holding. Lift before swiping
+again. The active media player decides what previous and next mean. The
+commands can also change songs if an audio player owns the media session.
+Vertical slides at the corners still control brightness and volume.
+
+Start a video and tap the top center. Glissé checks the front window’s
+toolbar first for a visible, enabled Picture-in-Picture button. This can
+include a Safari extension you already use. Keep its icon visible in the
+toolbar. Glissé uses the existing button with its current permissions.
+It never installs an extension or changes the page zoom.
+
+When the button is available, Glissé presses it once and skips the other
+controls. Open **Diagnostics…** immediately after tapping to check whether
+the playback line says **Picture in Picture: toolbar button**. This records
+a successful press. The player or extension handles the video transition.
+
+Without a matching toolbar button, Glissé checks the player controls,
+video actions and menus as before. Hover over the video if the controls
+are hidden. Glissé does not search web documents or send keyboard shortcuts.
+
+- **Check Glissé access in Settings** means macOS does not recognize a
+  grant for this build. On macOS 27.3 or later, open **System Settings →
+  Privacy & Security → System & App Protection Override**. If an old
+  Glissé entry is still listed after a signing change, select it and
+  click **−**. Click **+**, select the current **Glissé Local.app**, then
+  [choose individual apps](https://support.apple.com/en-us/149699) and
+  select **At Any Time** for the video apps you want Glissé to control.
+  On older systems use **Privacy & Security → Accessibility**.
+- **Allow Glissé for this app** means that Glissé has limited access.
+  Use the info button beside **Glissé Local** to review the allowed apps.
+  Glissé checks again when you tap and never requests extra access.
+- **No PiP control found** means Glissé could not use a control. Try
+  revealing the player controls first. Custom or unlabeled buttons and
+  controls that the app does not expose through accessibility can still
+  require a manual click.
+
+Turn **Top Edge Playback** on or off in the menu bar. In **Settings → General**,
+use either edge’s **Preview** to see the effects without controlling playback.
+Use **Settings → Effects** to customize the top and bottom colors separately.
+
+### Bottom edge playback
+
+Start a video in your browser or player. Use one finger anywhere along the
+bottom 9.5% of the trackpad. The whole strip accepts every gesture.
+
+| Gesture | Request to the active player | Pink effect on screen |
+| --- | --- | --- |
+| Swipe left | Back 10 seconds | Bottom left |
+| Tap once | Play or pause | Bottom center |
+| Swipe right | Forward 10 seconds | Bottom right |
+
+For a single jump, swipe and lift. For a bigger jump, swipe and leave your
+finger resting on the strip. After 0.6 seconds, Glissé repeats the same
+10-second skip faster and faster, up to five times a second. **Lift to stop.**
+Holding without swiping does nothing. The pink badge totals the jumps
+accepted by macOS. The actual distance can be shorter near the start or
+end of a video.
+
+If the player reports a command failure on the initial jump, Glissé tries
+once more after 0.15 seconds. **Couldn’t skip** means this swipe has stopped.
+Resume the video in its player and start a fresh swipe. A timeout, a failed
+repeat or a play/pause tap never triggers an automatic retry.
+
+You can feel a tick with each jump. Use **Settings → Feedback → Test Haptics**
+to try the selected strength. At either corner, a vertical slide still
+adjusts the side control. Glissé holds the pointer in place during the gesture.
+If macOS Tap to Click is enabled, macOS can also interpret taps as clicks.
+
+Use **Bottom Edge Playback** in the menu bar or **Settings → General** to
+turn this on or off. Set **Edge Effects → Off** to hide visual feedback.
+
+Glissé sends commands to the current macOS media session, which can also
+be audio. Players decide which commands they support. A live stream or a
+player without seeking may ignore the interval. A bottom swipe never
+switches items. Glissé does not send keystrokes or read media titles.
+Open **Diagnostics…** to see the last request. Acceptance by macOS does
+not guarantee that a player acted on it.
+
 ### Edge effects
 
 Use **Edge Effects** in the menu bar to choose **Glow**, **Ripple**, **Sparks**
-or **Off**. Open **Settings → Effects** for separate brightness and volume
-colors, intensity and an on-screen preview. The preview moves a light along
-the edge without changing the hardware or sending keys. **Reset Effects**
-restores amber for brightness and cyan for volume with Glow at 75%.
+or **Off**. Use **Settings → Effects** to customize all four colors and
+the intensity. The top and bottom previews each show three positions
+without sending playback commands. **Reset Effects** restores amber for
+brightness, cyan for volume, lavender for the top and pink for the bottom
+with Glow at 75%.
 
-The light follows the level along the full height of the screen. Its center
+Each side light follows the level along the full height of the screen. Its center
 sits at the bottom for 0%, halfway up for 50% and at the top for 100%.
 The effect ignores clicks and fades after adjustments. Reduce Motion uses
 a simple glow at the current level.
@@ -324,6 +445,7 @@ A symbol that disappears in a future macOS release degrades that one feature to
 
 | Framework | Symbols | Why there is no alternative |
 | --- | --- | --- |
+| `MediaRemote` | `MRMediaRemoteSendCommandToApp` | Sends previous, next, play/pause and 10-second skip commands to the current session. Playback controls may be unavailable on future macOS versions. |
 | `MultitouchSupport` | `MTDeviceCreateList`, `MTRegisterContactFrameCallbackWithRefcon`, `MTUnregisterContactFrameCallback`, `MTDeviceStart/Stop`, `MTDeviceIsBuiltIn`, `MTDeviceGetDeviceID/FamilyID/GUID`, `MTDeviceGetSensorSurfaceDimensions`, `MTDeviceGetSensorDimensions`, `MTDeviceIsAlive/IsRunning/IsOpaqueSurface` | macOS exposes trackpad contacts publicly only via `NSTouch`, which is delivered to the *focused* app. A background utility has no public way to see raw contacts. |
 | `MultitouchSupport` (actuator) | `MTActuatorCreateFromDeviceID`, `MTActuatorOpen/Close/IsOpen`, `MTActuatorActuate` | `NSHapticFeedbackManager.defaultPerformer` produces nothing from an `LSUIElement` accessory app that is never the active application — measured, not assumed. Its own documentation scopes it to "user actions in your app". No public alternative exists, and it is also the only source of more than one feedback firmness. |
 | `DisplayServices` | `DisplayServicesGetBrightness`, `DisplayServicesSetBrightness`, `DisplayServicesCanChangeBrightness`, `DisplayServicesGet/SetLinearBrightness` | No public API sets the built-in backlight. `IODisplaySetFloatParameter` worked on Intel; the Apple Silicon backlight is not an `IODisplay` parameter. |
@@ -516,7 +638,7 @@ the watchdog detects a stopped stream of touch frames. Quitting Glissé also
 releases the pointer.
 
 **Launch at Login will not stick.**
-It only auto-registers from `/Applications` or `~/Applications`. Check the state
+Keep the app in a stable location and enable Launch at Login explicitly. Check the state
 with `--login-item status`. If it says *Needs approval*, enable Glissé in
 **System Settings → General → Login Items**.
 
@@ -584,6 +706,7 @@ glisse/
 │   │       ├── GestureSession.swift
 │   │       ├── GestureConfiguration.swift
 │   │       ├── AdjustmentMath.swift           relative delta, mute, DDC scaling
+│   │       ├── PlaybackGestureRecognizer.swift
 │   │       ├── ThreeFingerTapRecognizer.swift
 │   │       └── TypingSuppressionService.swift
 │   ├── Audio/
@@ -597,6 +720,7 @@ glisse/
 │   │   ├── BuiltIn/DisplayServicesBrightnessBackend.swift
 │   │   └── DDC/DDCBrightnessBackend.swift
 │   ├── HUD/
+│   │   ├── PlaybackFeedback.swift
 │   │   ├── EdgeEffectController.swift  temporary click-through light
 │   │   └── EdgeEffectRenderer.swift    Core Graphics drawing
 │   ├── Feedback/HapticFeedbackService.swift
@@ -604,6 +728,8 @@ glisse/
 │   │   ├── KeyboardMonitor.swift
 │   │   ├── ModifierMonitor.swift
 │   │   ├── OptionalInputAccess.swift   read-only capability checks
+│   │   ├── PlaybackController.swift
+│   │   ├── PictureInPicture.swift
 │   │   ├── CursorController.swift
 │   │   └── MiddleClickSynthesizer.swift
 │   ├── Login/LoginItemManager.swift

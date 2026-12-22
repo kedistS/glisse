@@ -121,7 +121,7 @@ public final class EdgeGestureEngine {
     // MARK: - Entry point
 
     /// Consumes one frame and returns the adjustments it implies.
-    public func process(_ frame: TrackpadFrame) -> EngineOutput {
+    public func process(_ frame: TrackpadFrame, horizontalPlayback: Bool = false) -> EngineOutput {
         diagnostics.framesProcessed += 1
 
         var tracked = devices[frame.deviceID] ?? [:]
@@ -220,7 +220,7 @@ public final class EdgeGestureEngine {
                 switch session.state {
                 case .candidate:
                     // Sideways wander disqualifies before activation.
-                    if session.peakHorizontalTravel > configuration.horizontalRejectThreshold {
+                    if horizontalPlayback || session.peakHorizontalTravel > configuration.horizontalRejectThreshold {
                         tracked[touch.id] = .rejected(reason: "horizontal motion")
                         diagnostics.lastRejectReason = "horizontal motion"
                         continue

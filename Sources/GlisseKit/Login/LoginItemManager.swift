@@ -93,8 +93,8 @@ public final class LoginItemManager {
 
         do {
             if enabled {
-                // Registering while already registered throws; treat that as success.
-                if SMAppService.mainApp.status != .enabled {
+                // Leave pending requests in System Settings instead of requesting again.
+                if state == .disabled {
                     try SMAppService.mainApp.register()
                 }
             } else {

@@ -111,7 +111,7 @@ final class EdgeEffectController {
     }
 }
 
-private final class EffectPanel: NSPanel {
+final class EffectPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 

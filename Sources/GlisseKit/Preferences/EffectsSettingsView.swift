@@ -2,21 +2,27 @@ import SwiftUI
 
 struct EffectsSettingsView: View {
     @Binding var effects: EdgeEffectSettings
+    let previewTop: () -> Void
+    let previewPlayback: () -> Void
     let preview: (EdgeAssignment) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 15) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 ForEach(EdgeEffectStyle.allCases, id: \.self) { style in
                     styleButton(style)
                 }
             }
 
-            VStack(spacing: 12) {
-                colorRow(.brightness, icon: "sun.max.fill", tint: $effects.brightness)
+            VStack(spacing: 6) {
+                colorRow("Brightness", icon: "sun.max.fill", tint: $effects.brightness) { preview(.brightness) }
                 Divider()
-                colorRow(.volume, icon: "speaker.wave.2.fill", tint: $effects.volume)
+                colorRow("Volume", icon: "speaker.wave.2.fill", tint: $effects.volume) { preview(.volume) }
+                Divider()
+                colorRow("Top edge", icon: "pip.enter", tint: $effects.topPlayback, action: previewTop)
+                Divider()
+                colorRow("Bottom edge", icon: "playpause.fill", tint: $effects.playback, action: previewPlayback)
                 Divider()
                 HStack {
                     Text("Intensity")
@@ -27,14 +33,15 @@ struct EffectsSettingsView: View {
                         .frame(width: 42, alignment: .trailing)
                 }
             }
-            .padding(15)
+            .padding(.horizontal, 15)
+            .padding(.vertical, 11)
             .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 13))
             .disabled(effects.style == .off)
 
             HStack {
                 Text(reduceMotion
                      ? "Reduce Motion is on. A simple glow marks the level."
-                     : "Previews leave volume and brightness unchanged.")
+                     : "Previews only show the lights.")
                     .font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer()
@@ -42,7 +49,8 @@ struct EffectsSettingsView: View {
                     .disabled(effects == EdgeEffectSettings())
             }
         }
-        .padding(20)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
     }
 
     private func styleButton(_ style: EdgeEffectStyle) -> some View {
@@ -69,6 +77,16 @@ struct EffectsSettingsView: View {
                                         time: 0.12, opacity: effects.intensity)
                                     cg.restoreGState()
                                 }
+                                for top in [true, false] {
+                                    cg.saveGState()
+                                    cg.translateBy(x: size.width / 2, y: top ? 0 : size.height)
+                                    cg.rotate(by: top ? .pi / 2 : -.pi / 2)
+                                    cg.scaleBy(x: 0.33, y: 0.30)
+                                    EdgeEffectRenderer.draw(in: cg, style: style,
+                                        tint: top ? effects.topPlayback : effects.playback,
+                                        time: 0.12, opacity: effects.intensity)
+                                    cg.restoreGState()
+                                }
                             }
                         }
                     }
@@ -88,20 +106,20 @@ struct EffectsSettingsView: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private func colorRow(_ assignment: EdgeAssignment, icon: String,
-                          tint: Binding<EdgeTint>) -> some View {
+    private func colorRow(_ title: String, icon: String,
+                          tint: Binding<EdgeTint>, action: @escaping () -> Void) -> some View {
         HStack {
             Image(systemName: icon)
                 .foregroundStyle(tint.wrappedValue.color)
                 .frame(width: 22)
-            Text(assignment.displayName)
+            Text(title)
             Spacer()
-            ColorPicker("\(assignment.displayName) color", selection: tint.colorBinding, supportsOpacity: false)
+            ColorPicker("\(title) color", selection: tint.colorBinding, supportsOpacity: false)
                 .labelsHidden()
-            Button { preview(assignment) } label: {
+            Button(action: action) {
                 Label("Preview", systemImage: "play.fill")
             }
-            .accessibilityLabel("Preview \(assignment.displayName.lowercased()) effect")
+            .accessibilityLabel("Preview \(title.lowercased()) effect")
         }
     }
 }

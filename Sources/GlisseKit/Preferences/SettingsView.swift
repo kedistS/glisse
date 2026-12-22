@@ -18,12 +18,15 @@ final class SettingsViewModel: ObservableObject {
 
     @Published var settings: AppSettings
     @Published private(set) var inputAccess = OptionalInputAccess.current
+    @Published private(set) var pipAccess = PictureInPicture.accessScope
     @Published private(set) var loginState: LoginItemManager.State
     @Published private(set) var displays: [DisplayTarget]
     @Published private(set) var audioDeviceName: String
     @Published private(set) var volumeAvailable: Bool
 
     let edgeEffects: EdgeEffectController
+    let playback: PlaybackController
+    let haptics: HapticFeedbackService
     private let store: SettingsStore
     private let loginItems: LoginItemManager
     private let displayManager: DisplayManager
@@ -34,11 +37,15 @@ final class SettingsViewModel: ObservableObject {
 
     init(store: SettingsStore,
          edgeEffects: EdgeEffectController,
+         playback: PlaybackController,
+         haptics: HapticFeedbackService,
          loginItems: LoginItemManager,
          displayManager: DisplayManager,
          volumeController: CoreAudioVolumeController,
          onChange: @escaping () -> Void) {
         self.edgeEffects = edgeEffects
+        self.playback = playback
+        self.haptics = haptics
         self.store = store
         self.loginItems = loginItems
         self.displayManager = displayManager
@@ -55,6 +62,7 @@ final class SettingsViewModel: ObservableObject {
         isApplyingExternalUpdate = true
         settings = store.snapshot
         inputAccess = .current
+        pipAccess = PictureInPicture.accessScope
         loginState = loginItems.state
         displays = displayManager.allDisplays
         audioDeviceName = volumeController.currentDeviceName
@@ -107,7 +115,8 @@ struct SettingsView: View {
                 .tabItem { Label("Gestures", systemImage: "hand.draw") }
             feedbackTab
                 .tabItem { Label("Feedback", systemImage: "waveform") }
-            EffectsSettingsView(effects: binding(\.effects)) { assignment in
+            EffectsSettingsView(effects: binding(\.effects), previewTop: model.playback.previewTop,
+                                previewPlayback: model.playback.preview) { assignment in
                 model.edgeEffects.preview(assignment, settings: model.settings)
             }
             .tabItem { Label("Effects", systemImage: "sparkles") }
@@ -129,26 +138,59 @@ struct SettingsView: View {
                 Toggle("Launch at login", isOn: Binding(
                     get: { model.loginState.isEnabled },
                     set: { model.setLaunchAtLogin($0) }))
-                LabeledContent("Login item") {
-                    Text(model.loginState.displayName)
-                        .foregroundStyle(.secondary)
+                LabeledContent("Login item", value: model.loginState.displayName)
+            }
+
+            Section {
+                HStack {
+                    ForEach(TrackpadEdge.allCases, id: \.self) { edge in
+                        if edge == .right { Spacer() }
+                        Label(edge == .left ? "Left" : "Right", systemImage: "arrow.up.and.down")
+                        Text(model.settings.assignment(for: edge).displayName).foregroundStyle(.secondary)
+                    }
                 }
             }
 
             Section {
-                ForEach(TrackpadEdge.allCases, id: \.self) { edge in
-                    LabeledContent(edge == .left ? "Left edge" : "Right edge") {
-                        Text(model.settings.assignment(for: edge).displayName)
-                            .foregroundStyle(.secondary)
+                playbackRow("Top edge", isOn: binding(\.topPlaybackEnabled),
+                            hint: "Swipe left for previous or right for next. Tap center for PiP.",
+                            preview: model.playback.previewTop)
+                playbackRow("Bottom edge", isOn: binding(\.bottomPlaybackEnabled),
+                            hint: "Swipe to jump 10s. Hold to speed up. Tap to play or pause.",
+                            preview: model.playback.preview)
+            } footer: {
+                if model.settings.topPlaybackEnabled {
+                    switch model.pipAccess {
+                    case .none:
+                        if #available(macOS 27.3, *) {
+                            Text("For PiP, add this copy of Glissé Local under Privacy & Security → System & App Protection Override. Choose your video apps.")
+                        } else {
+                            Text("For PiP, allow this copy of Glissé Local under Privacy & Security → Accessibility.")
+                        }
+                    case .selectedApps:
+                        Text("PiP works in apps you’ve allowed. Hover over the video to reveal hidden controls.")
+                    case .allApps:
+                        Text("PiP uses the front app’s video controls. Hover over the video to reveal hidden controls.")
                     }
                 }
-            } header: {
-                Text("Edge controls")
-            } footer: {
-                Text("Slide along an edge to adjust its level. The pointer stays in place. The light moves from 0% at the bottom to 100% at the top.")
             }
         }
         .formStyle(.grouped)
+    }
+
+    private func playbackRow(_ title: String, isOn: Binding<Bool>, hint: String,
+                             preview: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Toggle(title, isOn: isOn)
+                Spacer()
+                Button("Preview", action: preview)
+                    .accessibilityLabel("Preview \(title.lowercased())")
+                    .disabled(!isOn.wrappedValue || model.settings.effects.style == .off)
+            }
+            Text(hint).font(.callout).foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 2)
     }
 
     // MARK: Gestures
@@ -215,6 +257,8 @@ struct SettingsView: View {
                     }
                 }
                 .disabled(!model.settings.hapticsEnabled)
+                Button("Test Haptics") { model.haptics.demoTick() }
+                    .disabled(!model.settings.hapticsEnabled)
             } footer: {
                 Text("""
                     macOS has no haptic intensity control, so Strength picks one of the \
@@ -432,12 +476,16 @@ final class SettingsWindowController {
 
     init(settingsStore: SettingsStore,
          edgeEffects: EdgeEffectController,
+         playback: PlaybackController,
+         haptics: HapticFeedbackService,
          loginItems: LoginItemManager,
          displayManager: DisplayManager,
          volumeController: CoreAudioVolumeController,
          onChange: @escaping () -> Void) {
         self.model = SettingsViewModel(store: settingsStore,
                                        edgeEffects: edgeEffects,
+                                       playback: playback,
+                                       haptics: haptics,
                                        loginItems: loginItems,
                                        displayManager: displayManager,
                                        volumeController: volumeController,

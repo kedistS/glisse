@@ -28,9 +28,20 @@ BUILD_DIR     := build
 DIST_DIR      := dist
 RES_DIR       := Resources
 
-# Ad-hoc signing keeps local builds independent of Keychain identities.
-# Set CODESIGN_IDENTITY explicitly to use a stable certificate across rebuilds.
-CODESIGN_IDENTITY ?= -
+# Reuse only Glissé's own identity for release builds. Never create keys
+# during a build. Explicit CODESIGN_IDENTITY (including -) takes precedence.
+CODESIGN_IDENTITY ?= auto
+define resolve_identity
+identity="$(CODESIGN_IDENTITY)"; \
+if [ "$$identity" = auto ]; then \
+    identity=-; \
+    if [ "$(CONFIG)" = release ]; then \
+        identities="$$(/usr/bin/security find-identity -p codesigning "$$HOME/Library/Keychains/login.keychain-db")"; \
+        identity="$$(printf '%s\n' "$$identities" | /usr/bin/awk '/"Glisse Local Signing"/ && length($$2)==40 { if (key && key != $$2) exit 1; key=$$2 } END { print key ? key : "-" }')" \
+            || { echo "Multiple Glisse signing keys. Specify CODESIGN_IDENTITY." >&2; exit 1; }; \
+    fi; \
+fi
+endef
 
 SWIFT         := swift
 SWIFT_FLAGS   :=
@@ -66,6 +77,7 @@ print-bin:
 # ---------------------------------------------------------------------------
 bundle: build
 	@set -euo pipefail; \
+	$(resolve_identity); \
 	BIN_PATH="$$($(SWIFT) build -c $(CONFIG) --show-bin-path)"; \
 	if [ "$(CONFIG)" = "release" ]; then OUT_DIR="$(DIST_DIR)"; else OUT_DIR="$(BUILD_DIR)"; fi; \
 	APP="$$OUT_DIR/$(APP_BUNDLE).app"; \
@@ -76,8 +88,8 @@ bundle: build
 	cp LICENSE "$$APP/Contents/Resources/"; \
 	if [ -f "$(RES_DIR)/AppIcon.icns" ]; then cp "$(RES_DIR)/AppIcon.icns" "$$APP/Contents/Resources/AppIcon.icns"; fi; \
 	/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $(BUNDLE_ID)" "$$APP/Contents/Info.plist" >/dev/null; \
-	echo "--> codesign ($(CODESIGN_IDENTITY))"; \
-	codesign --force --options runtime --timestamp=none --sign "$(CODESIGN_IDENTITY)" "$$APP"; \
+	echo "--> codesign ($$identity)"; \
+	codesign --force --options runtime --timestamp=none --sign "$$identity" "$$APP"; \
 	codesign --verify --strict --verbose "$$APP"; \
 	echo ""; \
 	echo "Built $$APP"; \

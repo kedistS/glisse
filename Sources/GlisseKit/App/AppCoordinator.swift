@@ -37,6 +37,7 @@ public final class AppCoordinator: MenuActionHandling {
     private let brightnessController: BrightnessController
 
     private let edgeEffects = EdgeEffectController()
+    private let playback: PlaybackController
     private let haptics: HapticFeedbackService
     private let cursor = CursorController()
     private let middleClick = MiddleClickSynthesizer()
@@ -48,6 +49,7 @@ public final class AppCoordinator: MenuActionHandling {
     private var statusItem: StatusItemController?
     private var aboutWindowController: AboutWindowController?
     private var settingsWindowController: SettingsWindowController?
+    private var permissionSetup: PermissionSetupController?
     private var diagnosticsWindowController: DiagnosticsWindowController?
 
     private var trackpadProblem: String?
@@ -59,6 +61,9 @@ public final class AppCoordinator: MenuActionHandling {
         self.brightnessController = BrightnessController(builtInBackend: builtInBrightness,
                                                          ddcBackend: ddcBrightness)
         self.haptics = HapticFeedbackService(strength: settingsStore.snapshot.hapticStrength)
+        self.playback = PlaybackController(settings: settingsStore) { [weak haptics] in
+            haptics?.playbackTick()
+        }
         self.gestureCoordinator = GestureCoordinator(
             settings: settingsStore,
             engine: engine,
@@ -71,6 +76,9 @@ public final class AppCoordinator: MenuActionHandling {
             haptics: haptics,
             cursor: cursor,
             middleClick: middleClick,
+            onPlayback: { [weak playback] action, count in
+                playback?.perform(action, jumpCount: count)
+            },
             onAdjustment: { [weak edgeEffects, settingsStore] edge, assignment, level, display in
                 let current = settingsStore.snapshot
                 guard current.isEnabled else { return }
@@ -163,15 +171,20 @@ public final class AppCoordinator: MenuActionHandling {
         // 7. Keyboard: only when it can do something useful.
         startKeyboardMonitorIfNeeded()
 
-        // 8. Login item: reconcile the stored preference with reality.
-        reconcileLaunchAtLogin(desired: settings.launchAtLogin)
-
         modifierMonitor.onToggleStateChanged = { [weak self] _ in
             Task { @MainActor in self?.statusItem?.refresh() }
         }
         modifierMonitor.setMode(settings.modifierMode)
 
         statusItem?.refresh()
+        let scope = PictureInPicture.accessScope
+        if settings.topPlaybackEnabled {
+            Log.app.info("PiP access at launch: \(scope.rawValue, privacy: .public)")
+        }
+        if settingsStore.claimPermissionSetup(isBundled: Bundle.main.bundleURL.pathExtension == "app",
+                                              alreadyAuthorized: scope != .none || OptionalInputAccess.current != .init()) {
+            openPermissions()
+        }
         Log.app.info("\(Branding.displayName, privacy: .public) ready")
     }
 
@@ -192,6 +205,7 @@ public final class AppCoordinator: MenuActionHandling {
         audioObserver.stop()
 
         edgeEffects.hide()
+        playback.cancel()
         gestureCoordinator.cancelActiveGesture(reason: "app quitting")
         // Cursor release is idempotent and must not depend on the async above.
         cursor.forceRelease(reason: "app quitting")
@@ -214,6 +228,7 @@ public final class AppCoordinator: MenuActionHandling {
     private func settingsDidChange() {
         let settings = settingsStore.snapshot
         if !settings.isEnabled || settings.effects.style == .off { edgeEffects.hide() }
+        playback.settingsDidChange(settings)
         gestureCoordinator.applySettings(settings)
         trackpadManager.setPreference(settings.touchSource)
 
@@ -269,28 +284,6 @@ public final class AppCoordinator: MenuActionHandling {
         haptics.prepare(deviceID: deviceID)
     }
 
-    /// Brings the actual login-item registration in line with the stored
-    /// preference — but only for an installed copy.
-    ///
-    /// Auto-registering whatever bundle happens to be running would mean that
-    /// building the project silently adds `build/Glisse.app` to the user's
-    /// login items, pointing at a path that gets deleted by `make clean`. The
-    /// manual menu toggle still works from anywhere.
-    private func reconcileLaunchAtLogin(desired: Bool) {
-        let state = loginItems.state
-        if case .unavailable = state { return }
-        guard state.isEnabled != desired else { return }
-
-        guard loginItems.isInInstalledLocation else {
-            Log.app.info("""
-                skipping automatic launch-at-login registration: running from \
-                \(Bundle.main.bundleURL.deletingLastPathComponent().path, privacy: .public)
-                """)
-            return
-        }
-        _ = loginItems.setEnabled(desired)
-    }
-
     // MARK: - Lifecycle recovery
 
     private func handleLifecycle(_ event: AppLifecycleObserver.Event) {
@@ -298,6 +291,7 @@ public final class AppCoordinator: MenuActionHandling {
         case .willSleep, .screensDidSleep, .screenLocked, .sessionResignedActive:
             // Never leave the cursor detached across a sleep or a lock.
             edgeEffects.hide()
+            playback.cancel()
             gestureCoordinator.cancelActiveGesture(reason: "system going inactive")
             cursor.forceRelease(reason: "system going inactive")
             haptics.invalidateBackend()
@@ -307,6 +301,7 @@ public final class AppCoordinator: MenuActionHandling {
 
         case .displayConfigurationChanged:
             edgeEffects.hide()
+            playback.cancel()
             displayManager.invalidateTransports()
             brightnessController.invalidateCaches()
             displayManager.scheduleRefresh()
@@ -316,6 +311,7 @@ public final class AppCoordinator: MenuActionHandling {
             gestureCoordinator.cancelActiveGesture(reason: "app resigned active")
 
         case .appDidBecomeActive:
+            permissionSetup?.refreshIfVisible()
             startKeyboardMonitorIfNeeded()
             settingsWindowController?.reload()
         }
@@ -410,6 +406,8 @@ public final class AppCoordinator: MenuActionHandling {
         }
     }
 
+    public func toggleTopPlayback() { mutate { $0.topPlaybackEnabled.toggle() } }
+    public func toggleBottomPlayback() { mutate { $0.bottomPlaybackEnabled.toggle() } }
     public func toggleFineControl() { mutate { $0.fineControl.toggle() } }
     public func toggleSwapSides() { mutate { $0.swapSides.toggle() } }
     public func toggleBottomQuarter() { mutate { $0.bottomQuarterOnly.toggle() } }
@@ -470,12 +468,23 @@ public final class AppCoordinator: MenuActionHandling {
             settingsWindowController = SettingsWindowController(
                 settingsStore: settingsStore,
                 edgeEffects: edgeEffects,
+                playback: playback,
+                haptics: haptics,
                 loginItems: loginItems,
                 displayManager: displayManager,
                 volumeController: volumeController,
                 onChange: { [weak self] in self?.settingsDidChange() })
         }
         settingsWindowController?.show()
+    }
+
+    public func openPermissions() {
+        if permissionSetup == nil {
+            permissionSetup = PermissionSetupController(loginItems: loginItems) { [weak self] in
+                self?.toggleLaunchAtLogin()
+            }
+        }
+        permissionSetup?.show()
     }
 
     public func openDiagnostics() {
@@ -518,6 +527,7 @@ public final class AppCoordinator: MenuActionHandling {
         text += "  bundle           : \(Bundle.main.bundleURL.lastPathComponent)\n"
         text += "  architecture     : \(Self.architecture)\n"
         text += "  edge lighting    : \(settingsStore.snapshot.effects.style.title)\n"
+        text += "  playback         : \(playback.lastResult)\n"
         text += "  pointer held     : \(cursor.isFrozen)\n"
         text += "  keyboard tap     : \(keyboardMonitor.isRunning ? "running" : "NOT running")\n\n"
         text += loginItems.diagnosticsDescription() + "\n\n"

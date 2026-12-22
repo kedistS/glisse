@@ -14,6 +14,8 @@ import Foundation
 public protocol MenuActionHandling: AnyObject {
     func toggleEnabled()
     func setEdgeAssignment(_ assignment: EdgeAssignment, for edge: TrackpadEdge)
+    func toggleTopPlayback()
+    func toggleBottomPlayback()
     func toggleFineControl()
     func toggleSwapSides()
     func toggleBottomQuarter()
@@ -27,6 +29,7 @@ public protocol MenuActionHandling: AnyObject {
     func pinDisplay(_ displayID: UInt32?)
     func toggleLaunchAtLogin()
     func openSettings()
+    func openPermissions()
     func openDiagnostics()
     func showAbout()
     func quit()
@@ -88,6 +91,14 @@ public final class MenuBuilder {
         menu.addItem(edgeSubmenuItem(title: "Right Edge",
                                      edge: .right,
                                      current: state.settings.assignment(for: .right)))
+        let top = toggle("Top Edge Playback", state.settings.topPlaybackEnabled,
+                         #selector(MenuTarget.topPlaybackToggled))
+        top.toolTip = "Swipe left for previous or right for next. Tap the top center for Picture in Picture."
+        menu.addItem(top)
+        let bottom = toggle("Bottom Edge Playback", state.settings.bottomPlaybackEnabled,
+                            #selector(MenuTarget.playbackToggled))
+        bottom.toolTip = "Swipe left or right to jump 10 seconds. Hold after swiping to skip faster. Lift to stop. Tap once to play or pause."
+        menu.addItem(bottom)
 
         menu.addItem(.separator())
 
@@ -133,6 +144,7 @@ public final class MenuBuilder {
         menu.addItem(login)
 
         menu.addItem(item("Settings\u{2026}", #selector(MenuTarget.settingsOpened), key: ","))
+        menu.addItem(item("Permissions\u{2026}", #selector(MenuTarget.permissionsOpened)))
         menu.addItem(item("Diagnostics\u{2026}", #selector(MenuTarget.diagnosticsOpened)))
 
         menu.addItem(.separator())
@@ -327,6 +339,8 @@ final class MenuTarget: NSObject {
     }
 
     @objc func enabledToggled() { handler?.toggleEnabled() }
+    @objc func topPlaybackToggled() { handler?.toggleTopPlayback() }
+    @objc func playbackToggled() { handler?.toggleBottomPlayback() }
     @objc func fineToggled() { handler?.toggleFineControl() }
     @objc func swapToggled() { handler?.toggleSwapSides() }
     @objc func bottomQuarterToggled() { handler?.toggleBottomQuarter() }
@@ -350,6 +364,7 @@ final class MenuTarget: NSObject {
     @objc func middleClickToggled() { handler?.toggleThreeFingerMiddleClick() }
     @objc func launchAtLoginToggled() { handler?.toggleLaunchAtLogin() }
     @objc func settingsOpened() { handler?.openSettings() }
+    @objc func permissionsOpened() { handler?.openPermissions() }
     @objc func diagnosticsOpened() { handler?.openDiagnostics() }
     @objc func aboutShown() { handler?.showAbout() }
     @objc func quitSelected() { handler?.quit() }

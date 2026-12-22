@@ -10,7 +10,8 @@ public struct OptionalInputAccess: Equatable, Sendable {
 
     static var current: Self {
         var access = Self()
-        guard AXIsProcessTrusted() else { return access }
+        // These are separate, non-prompting OS preflights. Typing detection
+        // can use Input Monitoring alone without control of other apps.
         access.keyboard = CGPreflightListenEventAccess()
         access.clicks = CGPreflightPostEventAccess()
         return access

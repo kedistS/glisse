@@ -37,6 +37,20 @@ public final class SettingsStore: @unchecked Sendable {
         return _settings
     }
 
+    // Separate from gesture settings. Closing or skipping setup, updating the
+    // app, and resetting effects must never trigger a new permission request.
+    // Keep the marker independent of the app version and never cache grants.
+    package func claimPermissionSetup(isBundled: Bool, alreadyAuthorized: Bool) -> Bool {
+        guard isBundled else { return false }
+        let key = "permissionSetupShown"
+        lock.lock()
+        defer { lock.unlock() }
+        guard !defaults.bool(forKey: key) else { return false }
+        defaults.set(true, forKey: key)
+        // Migrate existing installations without interrupting their next launch.
+        return defaults.data(forKey: Self.storageKey) == nil && !alreadyAuthorized
+    }
+
     // MARK: Write
 
     /// Applies a mutation, persists it and notifies observers.

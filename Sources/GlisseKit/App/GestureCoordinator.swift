@@ -31,6 +31,8 @@ public final class GestureCoordinator: @unchecked Sendable {
     private let settings: SettingsStore
     private let engine: EdgeGestureEngine
     private let tapRecognizer: ThreeFingerTapRecognizer
+    private let playback = PlaybackGestureRecognizer()
+    private let onPlayback: (@MainActor @Sendable (PlaybackAction, Int) -> Void)?
     private let volumeController: CoreAudioVolumeController
     private let brightnessController: BrightnessController
     private let displayManager: DisplayManager
@@ -85,6 +87,7 @@ public final class GestureCoordinator: @unchecked Sendable {
                 haptics: HapticFeedbackService,
                 cursor: CursorController,
                 middleClick: MiddleClickSynthesizer,
+                onPlayback: (@MainActor @Sendable (PlaybackAction, Int) -> Void)? = nil,
                 onAdjustment: AdjustmentHandler? = nil) {
         self.settings = settings
         self.engine = engine
@@ -96,6 +99,7 @@ public final class GestureCoordinator: @unchecked Sendable {
         self.modifierMonitor = modifierMonitor
         self.haptics = haptics
         self.cursor = cursor
+        self.onPlayback = onPlayback
         self.onAdjustment = onAdjustment
         self.middleClick = middleClick
         self.cachedSettings = settings.snapshot
@@ -105,6 +109,8 @@ public final class GestureCoordinator: @unchecked Sendable {
 
     public func applySettings(_ newSettings: AppSettings) {
         settingsLock.lock()
+        let disabledEdge = (cachedSettings.bottomPlaybackEnabled && !newSettings.bottomPlaybackEnabled)
+            || (cachedSettings.topPlaybackEnabled && !newSettings.topPlaybackEnabled)
         cachedSettings = newSettings
         settingsLock.unlock()
 
@@ -117,6 +123,13 @@ public final class GestureCoordinator: @unchecked Sendable {
 
         if !newSettings.isEnabled {
             cancelActiveGesture(reason: "disabled")
+        } else if disabledEdge {
+            queue.async { [weak self] in
+                guard let self else { return }
+                for id in self.playback.cancelDisabled(in: newSettings) {
+                    self.cursor.update(tracking: self.engine.tracksEdge(on: id), deviceID: id)
+                }
+            }
         }
     }
 
@@ -161,11 +174,29 @@ public final class GestureCoordinator: @unchecked Sendable {
                                                         modifierSatisfied: modifierOK,
                                                         typingSuppressed: suppressed)
 
-        let output = engine.process(frame)
+        // Resolve direction before either recognizer takes a corner.
+        let transport = playback.process(frame, settings: snapshot,
+            eligible: modifierOK && !suppressed && !engine.hasActiveGesture)
+        let output = engine.process(frame, horizontalPlayback: playback.isHorizontal(on: frame.deviceID))
+        // Movement ticks stay immediate. Command ticks wait for acceptance.
+        if playback.shouldTick && transport == nil { haptics.playbackTick() }
 
         // Capture the pointer before the finger has moved enough to activate
         // a slider. Stationary frames and end stops also keep the hold alive.
-        cursor.update(tracking: engine.tracksEdge(on: frame.deviceID), deviceID: frame.deviceID)
+        let tracking = engine.tracksEdge(on: frame.deviceID) || playback.tracksPlayback(on: frame.deviceID)
+        cursor.update(tracking: tracking, deviceID: frame.deviceID)
+
+        if let transport, let onPlayback {
+            if let step = playback.seekStep(on: frame.deviceID), step.number > 1 {
+                DispatchQueue.main.async { [weak step] in
+                    guard let step else { return }
+                    onPlayback(transport, step.number)
+                }
+            } else {
+                // The initial jump and single tap survive a quick lift.
+                DispatchQueue.main.async { onPlayback(transport, 1) }
+            }
+        }
 
         // Lifecycle before actions so the starting value is captured before the
         // first delta is applied.
@@ -258,6 +289,7 @@ public final class GestureCoordinator: @unchecked Sendable {
             guard let self else { return }
             _ = self.engine.cancelAll()
             self.tapRecognizer.reset()
+            self.playback.reset()
             if self.active != nil {
                 Log.gesture.info("cancelling active gesture: \(reason, privacy: .public)")
             }
@@ -275,6 +307,7 @@ public final class GestureCoordinator: @unchecked Sendable {
             _ = self.engine.cancelAll()
             self.engine.reset()
             self.tapRecognizer.reset()
+            self.playback.reset()
             self.active = nil
             self.typingSuppression.reset()
             self.haptics.endGesture()
