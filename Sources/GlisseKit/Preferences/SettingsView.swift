@@ -205,6 +205,10 @@ struct SettingsView: View {
                     ForEach(EdgeAssignment.allCases, id: \.self) { Text($0.displayName).tag($0) }
                 }
                 Toggle("Swap sides", isOn: binding(\.swapSides))
+                if !model.settings.bottomQuarterOnly {
+                    Text("Tap the middle of the volume edge to mute or unmute. Tap the middle of the brightness edge to switch between full and one step above black.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
             }
 
             Section("Behaviour") {

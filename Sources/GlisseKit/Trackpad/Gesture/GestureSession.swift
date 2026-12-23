@@ -37,6 +37,13 @@ public struct GestureSession: Sendable, Equatable {
     public private(set) var lastY: Double
     public private(set) var lastTimestamp: TimeInterval
 
+    /// Present only while this candidate is still eligible for a side tap.
+    var tapStart: TimeInterval?
+
+    func nearTapOrigin(x: Double, y: Double) -> Bool {
+        abs(x - startX) <= 0.026 && abs(y - startY) <= 0.026
+    }
+
     /// Largest |x - startX| seen while still a candidate.
     public private(set) var peakHorizontalTravel: Double
 

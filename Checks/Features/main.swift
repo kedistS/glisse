@@ -39,6 +39,104 @@ expect(right.volume > 0 && right.brightness == 0, "Right edge adjusts volume")
 expect(slide(0.5) == (0, 0), "Middle is inactive")
 expect(slide(0.98, modifier: false) == (0, 0), "Required modifier gate")
 expect(slide(0.98, typing: true) == (0, 0), "Pause while typing gate")
+
+// Side taps share the slider candidate. Only a clean lift may toggle.
+func checkSideTaps() {
+    let engine = EdgeGestureEngine()
+    var time = 1.0
+    @discardableResult
+    func feed(_ phase: TouchPhase?, x: Double = 0.98, y: Double = 0.5,
+              after: Double = 0.06, id: Int32 = 1, second: Bool = false) -> EngineOutput {
+        time += after
+        var touches = [TrackpadTouch]()
+        if let phase {
+            touches.append(TrackpadTouch(id: id, x: x, y: y, phase: phase, timestamp: time))
+        }
+        if second {
+            touches.append(TrackpadTouch(id: 2, x: 0.4, y: 0.4, phase: .began, timestamp: time))
+        }
+        return engine.process(TrackpadFrame(deviceID: "pad", timestamp: time, touches: touches))
+    }
+    func tap(x: Double = 0.98, y: Double = 0.5, duration: Double = 0.09) -> [GestureLifecycle] {
+        feed(.began, x: x, y: y)
+        return feed(.ended, x: x, y: y, after: duration).lifecycle
+    }
+    let mute = GestureLifecycle.tapped(deviceID: "pad", edge: .right, assignment: .volume, touchID: 1)
+    let dim = GestureLifecycle.tapped(deviceID: "pad", edge: .left, assignment: .brightness, touchID: 1)
+    expect(feed(.began).isEmpty && feed(.stationary, y: 0.504).isEmpty, "Side tap waits for lift")
+    expect(feed(.ended, x: 0, y: 0).lifecycle == [mute] && feed(nil).isEmpty,
+           "Synthetic lift toggles volume exactly once")
+    feed(.began, x: 0.02)
+    expect(feed(nil).lifecycle == [dim] && !engine.tracksEdge(on: "pad"),
+           "Left tap toggles brightness and releases pointer on disappearance")
+    expect(tap(x: 0.02, y: 0.40) == [dim] && tap(y: 0.60) == [mute], "Middle third accepts both sides")
+    expect(tap(x: 0.5).isEmpty && tap(y: 0.2).isEmpty && tap(y: 0.82).isEmpty,
+           "Center of pad and outer thirds of side edges are quiet")
+    expect(tap(duration: 0.01).isEmpty && tap(duration: 0.4).isEmpty, "Noise and long holds do not toggle")
+    feed(.began)
+    expect(feed(.cancelled).isEmpty, "Cancelled contact is not a tap")
+    feed(.began)
+    feed(.moved, x: 0.945)
+    feed(.moved)
+    expect(feed(.ended).isEmpty, "Returning from a sideways movement does not rearm a tap")
+    feed(.began)
+    feed(.moved, y: 0.54)
+    let move = feed(.moved, y: 0.59)
+    expect(move.totalVolumeDelta > 0 && feed(.ended).endedCount == 1, "Sliding from center keeps normal volume control")
+    feed(.began, x: 0.02)
+    let slideStart = feed(.moved, x: 0.02, y: 0.46)
+    let lift = feed(.ended, x: 0.02, y: 0.46)
+    expect(slideStart.beganCount == 1 && lift.lifecycle.count == 1 && lift.endedCount == 1,
+           "Even a short brightness slide cannot trigger the shortcut")
+    feed(.began)
+    feed(.moved, second: true)
+    expect(feed(.ended).isEmpty, "An extra finger cancels side taps")
+    feed(.began)
+    expect(feed(.ended, id: 2).isEmpty, "Unrelated lift cannot complete a tap")
+    feed(.moved)
+    expect(feed(.ended).isEmpty, "A contact with no observed start cannot tap")
+    feed(.began)
+    engine.configuration.modifierSatisfied = false
+    expect(feed(.ended).isEmpty && tap().isEmpty, "Side taps respect modifier release")
+    engine.configuration = GestureConfiguration(typingSuppressed: true)
+    expect(tap().isEmpty, "Typing gate applies to side taps")
+    engine.configuration = GestureConfiguration(bottomQuarterOnly: true)
+    expect(tap().isEmpty, "Bottom-quarter restriction keeps the middle inactive")
+    engine.configuration = GestureConfiguration(rightAssignment: .none)
+    expect(tap().isEmpty, "Unassigned side stays off")
+    var settings = AppSettings.default
+    settings.swapSides = true
+    engine.configuration = .from(settings: settings, modifierSatisfied: true, typingSuppressed: false)
+    expect(tap() == [.tapped(deviceID: "pad", edge: .right, assignment: .brightness, touchID: 1)],
+           "Swapping sides moves the tap with the slider")
+    let low = SideTap.brightness(from: 1)
+    expect(low == 0.0625 && SideTap.brightness(from: 0.999) == low, "Full brightness drops to one step above black")
+    expect(SideTap.brightness(from: low) == 1 && SideTap.brightness(from: 0.42) == 1 &&
+           SideTap.brightness(from: 0) == 1, "Tapping from low, partial or black goes to full")
+    final class Audio: VolumeControlling {
+        var muted = false
+        var writes = 0
+        var isVolumeControlAvailable = true
+        let currentDeviceName = "test"
+        func isMuted() throws -> Bool { muted }
+        func setMuted(_ value: Bool) throws { muted = value }
+        func currentVolume() throws -> Double {
+            guard isVolumeControlAvailable else { throw AudioControlError.propertyUnsupported("volume") }
+            return 0.37
+        }
+        func setVolume(_ value: Double) throws { writes += 1 }
+    }
+    let audio = Audio()
+    expect((try? SideTap.toggleMute(on: audio)) == 0 && audio.muted, "Volume tap mutes by setting the mute flag")
+    expect((try? SideTap.toggleMute(on: audio)) == 0.37 && !audio.muted && audio.writes == 0,
+           "Unmute preserves the exact volume without a volume write")
+    audio.isVolumeControlAvailable = false
+    audio.muted = true
+    _ = try? SideTap.toggleMute(on: audio)
+    expect(!audio.muted && audio.writes == 0, "Mute-only devices can still unmute without a level reading")
+}
+checkSideTaps()
+
 // Simulate an edge contact, including the frames before activation and
 // after clamping. No calls here interact with the real cursor.
 func checkPointerHold() {

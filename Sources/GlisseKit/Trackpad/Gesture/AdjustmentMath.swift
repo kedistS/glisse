@@ -21,9 +21,7 @@ public enum ValueAdjustment {
 
     /// Applies a relative delta to a current value.
     ///
-    /// This is the whole of Glisse's control model: never map absolute finger
-    /// position onto absolute system value, only accumulate deltas onto whatever
-    /// the system was already at.
+    /// Slides accumulate deltas onto the starting value.
     public static func apply(current: Double, delta: Double) -> Result {
         let base = clamp01(current)
         guard delta.isFinite, delta != 0 else {
@@ -31,6 +29,23 @@ public enum ValueAdjustment {
         }
         let next = clamp01(base + delta)
         return Result(value: next, hitLimit: next == base)
+    }
+}
+
+// MARK: - Side taps
+
+package enum SideTap {
+    // One of 16 brightness steps above black. Allow for rounded display readings.
+    package static func brightness(from current: Double) -> Double {
+        current >= 0.995 ? 1.0 / 16.0 : 1.0
+    }
+
+    /// Change the system mute flag only. Preserve the user's actual volume.
+    package static func toggleMute(on audio: VolumeControlling) throws -> Double? {
+        let mute = try !audio.isMuted()
+        try audio.setMuted(mute)
+        // Reading a level is optional. A mute-only device must still unmute.
+        return mute ? 0 : try? audio.currentVolume()
     }
 }
 

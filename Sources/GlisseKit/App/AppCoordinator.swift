@@ -62,7 +62,7 @@ public final class AppCoordinator: MenuActionHandling {
                                                          ddcBackend: ddcBrightness)
         self.haptics = HapticFeedbackService(strength: settingsStore.snapshot.hapticStrength)
         self.playback = PlaybackController(settings: settingsStore) { [weak haptics] in
-            haptics?.playbackTick()
+            haptics?.commandTick()
         }
         self.gestureCoordinator = GestureCoordinator(
             settings: settingsStore,

@@ -179,7 +179,7 @@ public final class GestureCoordinator: @unchecked Sendable {
             eligible: modifierOK && !suppressed && !engine.hasActiveGesture)
         let output = engine.process(frame, horizontalPlayback: playback.isHorizontal(on: frame.deviceID))
         // Movement ticks stay immediate. Command ticks wait for acceptance.
-        if playback.shouldTick && transport == nil { haptics.playbackTick() }
+        if playback.shouldTick && transport == nil { haptics.commandTick() }
 
         // Capture the pointer before the finger has moved enough to activate
         // a slider. Stationary frames and end stops also keep the hold alive.
@@ -202,6 +202,8 @@ public final class GestureCoordinator: @unchecked Sendable {
         // first delta is applied.
         for event in output.lifecycle {
             switch event {
+            case .tapped(_, let edge, let assignment, _):
+                handleSideTap(edge: edge, assignment: assignment, settings: snapshot)
             case .began(let deviceID, let edge, let assignment, _):
                 beginGesture(deviceID: deviceID, edge: edge, assignment: assignment, settings: snapshot)
             case .ended:
@@ -319,6 +321,44 @@ public final class GestureCoordinator: @unchecked Sendable {
 
     // MARK: Applying adjustments
 
+    private func handleSideTap(edge: TrackpadEdge, assignment: EdgeAssignment, settings: AppSettings) {
+        guard active == nil else { return }
+        var displayID: CGDirectDisplayID?
+        let level: Double?
+        switch assignment {
+        case .volume:
+            do {
+                level = try SideTap.toggleMute(on: volumeController)
+                lastError = nil
+            } catch {
+                lastError = error.localizedDescription
+                Log.diagnostic(Log.audio, "mute toggle failed: \(error.localizedDescription)")
+                return
+            }
+        case .brightness:
+            let displays = displayManager.resolveTargets(preference: settings.brightnessTarget,
+                                                         pinnedDisplayID: settings.pinnedDisplayID)
+            guard let primary = displays.first else {
+                lastError = "No display supports brightness control."
+                return
+            }
+            displayID = primary.id
+            brightnessController.prepareForGesture(on: displays)
+            let target = SideTap.brightness(from: brightnessController.brightnessForGestureStart(primary))
+            level = target
+            writeBrightness(target, displays: displays)
+            brightnessController.flushPendingWrites()
+            guard lastError == nil else { return }
+        case .none:
+            return
+        }
+
+        haptics.commandTick()
+        guard let level else { return }
+        notifyAdjustment(edge: edge, assignment: assignment, level: level,
+                         display: displayID, settings: settings)
+    }
+
     private func apply(actions: [EdgeAction], settings snapshot: AppSettings) {
         guard var gesture = active else { return }
 
@@ -357,7 +397,7 @@ public final class GestureCoordinator: @unchecked Sendable {
         case .volume:
             writeVolume(target, gesture: gesture)
         case .brightness:
-            writeBrightness(target, gesture: gesture)
+            writeBrightness(target, displays: gesture.displays)
         case .none:
             return
         }
@@ -367,9 +407,14 @@ public final class GestureCoordinator: @unchecked Sendable {
     }
 
     private func notifyAdjustment(_ gesture: ActiveGesture, settings: AppSettings) {
+        notifyAdjustment(edge: gesture.edge, assignment: gesture.assignment, level: gesture.value,
+                         display: gesture.displays.first?.id, settings: settings)
+    }
+
+    private func notifyAdjustment(edge: TrackpadEdge, assignment: EdgeAssignment, level: Double,
+                                  display: CGDirectDisplayID?, settings: AppSettings) {
         guard settings.effects.style != .off, let onAdjustment else { return }
-        let display = gesture.displays.first?.id
-        DispatchQueue.main.async { [edge = gesture.edge, assignment = gesture.assignment, level = gesture.value] in
+        DispatchQueue.main.async {
             onAdjustment(edge, assignment, level, display)
         }
     }
@@ -395,9 +440,9 @@ public final class GestureCoordinator: @unchecked Sendable {
         }
     }
 
-    private func writeBrightness(_ value: Double, gesture: ActiveGesture) {
+    private func writeBrightness(_ value: Double, displays: [DisplayTarget]) {
         var anySuccess = false
-        for display in gesture.displays {
+        for display in displays {
             do {
                 try brightnessController.setBrightness(value, for: display)
                 anySuccess = true

@@ -65,7 +65,8 @@ versions' settings or permissions.
 | --- | --- | --- |
 | Left edge → brightness | on | Real backlight, not a gamma trick or an overlay |
 | Right edge → volume | on | Follows the current output device |
-| Relative control | always | Deltas are added to the current value; finger position is never mapped to absolute value |
+| Side taps | on | Tap halfway up either edge to toggle mute or brightness. |
+| Relative control | slides | Vertical motion adjusts the current value. |
 | Top edge playback | on | Swipe for the previous or next item. Tap the center for Picture in Picture when available. |
 | Bottom edge playback | on | Swipe to jump 10 seconds, then hold to skip faster. Tap once to play or pause. |
 | Edge effects | Glow | Choose Glow, Ripple, Sparks or Off, with independent brightness and volume colors. |
@@ -79,9 +80,22 @@ versions' settings or permissions.
 | Modifier requirement | none | Hold or toggle Control / Option / Command / Shift / Fn |
 | Launch at login | off | Enable from the menu using `SMAppService` |
 
+### Side taps
+
+Tap once in the middle third of either side edge and lift your finger.
+
+- **Right edge (volume)** toggles mute while preserving the output volume.
+- **Left edge (brightness)** goes to 100% from a lower level. Tap again
+  to dim to 6.25%, one step above black. The next tap returns to full.
+
+The shortcuts follow **Swap sides** and the assigned controls. They respect
+the modifier and typing settings. **Only start in the bottom quarter**
+disables middle taps. Sliding through the middle still adjusts the level
+normally, including the full range down to zero.
+
 ### Side slider activation
 
-Being *near* an edge is not enough. A gesture only starts when the finger:
+A slide starts when the finger meets all six conditions below.
 
 1. **begins** inside the edge strip (default: outer 8% of the width),
 2. satisfies the modifier requirement at that moment,

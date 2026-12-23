@@ -9,7 +9,7 @@
 //  adjustments. That is what makes it possible to unit test false-activation
 //  behaviour, which per the spec is the single most important quality metric.
 //
-//  THE RULE (spec §79). Being near an edge is not enough. A gesture activates
+//  THE RULE (spec §79). Being near an edge is not enough. A slider activates
 //  only when the finger:
 //    1. BEGINS inside the eligible edge strip,
 //    2. satisfies the modifier requirement at that moment,
@@ -34,6 +34,7 @@ public enum EdgeAction: Sendable, Equatable {
 }
 
 public enum GestureLifecycle: Sendable, Equatable {
+    case tapped(deviceID: String, edge: TrackpadEdge, assignment: EdgeAssignment, touchID: Int32)
     case began(deviceID: String, edge: TrackpadEdge, assignment: EdgeAssignment, touchID: Int32)
     case ended(deviceID: String, edge: TrackpadEdge, assignment: EdgeAssignment, touchID: Int32)
 }
@@ -138,11 +139,15 @@ public final class EdgeGestureEngine {
         // lifting can simply stop appearing. Disappearance is authoritative.
         // ------------------------------------------------------------------
         for (touchID, entry) in tracked where !presentIDs.contains(touchID) {
-            if case .session(let session) = entry, session.state == .active {
-                lifecycle.append(.ended(deviceID: frame.deviceID,
-                                        edge: session.edge,
-                                        assignment: session.assignment,
-                                        touchID: session.touchID))
+            if case .session(let session) = entry {
+                if session.state == .active {
+                    lifecycle.append(.ended(deviceID: frame.deviceID, edge: session.edge,
+                                            assignment: session.assignment, touchID: session.touchID))
+                } else if session.state == .candidate, tracked.count == 1,
+                          completesTap(session, frame: frame) {
+                    lifecycle.append(.tapped(deviceID: frame.deviceID, edge: session.edge,
+                                             assignment: session.assignment, touchID: session.touchID))
+                }
             }
             tracked.removeValue(forKey: touchID)
         }
@@ -219,6 +224,12 @@ public final class EdgeGestureEngine {
 
                 switch session.state {
                 case .candidate:
+                    // A tap cannot be rearmed by returning to the starting point.
+                    if session.tapStart != nil,
+                       touch.phase == .began || frame.touches.count != 1 ||
+                       !session.nearTapOrigin(x: touch.x, y: touch.y) || !tapAllowed(session) {
+                        session.tapStart = nil
+                    }
                     // Sideways wander disqualifies before activation.
                     if horizontalPlayback || session.peakHorizontalTravel > configuration.horizontalRejectThreshold {
                         tracked[touch.id] = .rejected(reason: "horizontal motion")
@@ -323,12 +334,29 @@ public final class EdgeGestureEngine {
             }
         }
 
-        return .candidate(GestureSession(touchID: touch.id,
-                                         edge: edge,
-                                         assignment: assignment,
-                                         x: touch.x,
-                                         y: touch.y,
-                                         timestamp: touch.timestamp))
+        var session = GestureSession(touchID: touch.id, edge: edge, assignment: assignment,
+                                     x: touch.x, y: touch.y, timestamp: touch.timestamp)
+        if touch.phase == .began, frame.touches.count == 1,
+           ((1.0 / 3)...(2.0 / 3)).contains(touch.y), !hasActiveGesture {
+            session.tapStart = frame.timestamp
+        }
+        return .candidate(session)
+    }
+
+    private func tapAllowed(_ session: GestureSession) -> Bool {
+        configuration.isEnabled && configuration.modifierSatisfied &&
+        !configuration.typingSuppressed && !configuration.bottomQuarterOnly &&
+        configuration.assignment(for: session.edge) == session.assignment && !hasActiveGesture
+    }
+
+    private func completesTap(_ session: GestureSession, frame: TrackpadFrame) -> Bool {
+        guard let start = session.tapStart, (0.025...0.28).contains(frame.timestamp - start),
+              tapAllowed(session) else { return false }
+        // The touch source may report disappearance or synthesize a lift at (0, 0).
+        if frame.touches.isEmpty { return true }
+        guard frame.touches.count == 1, let up = frame.touches.first,
+              up.id == session.touchID, up.phase == .ended else { return false }
+        return (up.x == 0 && up.y == 0) || session.nearTapOrigin(x: up.x, y: up.y)
     }
 
     // MARK: - Adjustment

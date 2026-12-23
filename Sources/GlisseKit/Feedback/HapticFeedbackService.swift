@@ -90,7 +90,7 @@ public final class HapticFeedbackService: @unchecked Sendable {
 
     private let lock = NSLock()
     private var throttle: Throttler
-    private var playbackThrottle = Throttler(interval: 0.03)
+    private var commandThrottle = Throttler(interval: 0.03)
     private var lastStepIndex: Int?
     private var _isEnabled = true
     private var _strength: HapticStrength
@@ -198,13 +198,12 @@ public final class HapticFeedbackService: @unchecked Sendable {
         fire(current)
     }
 
-    /// Playback travels horizontally and has no volume/brightness level.
-    /// Keep its rate limiter separate from the side controls.
-    public func playbackTick() {
+    /// A single tick for playback and side taps, independent of slider detents.
+    public func commandTick() {
         lock.lock()
         let current = _strength
-        playbackThrottle.interval = current.minimumInterval
-        let emit = _isEnabled && playbackThrottle.allow(now: MonotonicClock.now())
+        commandThrottle.interval = current.minimumInterval
+        let emit = _isEnabled && commandThrottle.allow(now: MonotonicClock.now())
         lock.unlock()
         if emit { fire(current) }
     }
